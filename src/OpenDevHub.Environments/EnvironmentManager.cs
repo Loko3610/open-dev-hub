@@ -12,7 +12,10 @@ public sealed partial class EnvironmentManager
         IEnumerable<EnvironmentModuleDefinition>? modules = null)
     {
         _runner = runner;
-        _modules = (modules ?? BuiltInModules.All).ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        // ASP.NET DI injects an empty IEnumerable<T> rather than null when unregistered; fall back to BuiltInModules.All.
+        var list = modules?.ToList();
+        var effective = list is { Count: > 0 } ? list : BuiltInModules.All;
+        _modules = effective.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
     }
 
     public IReadOnlyList<EnvironmentModuleDefinition> GetModules() => [.. _modules.Values];

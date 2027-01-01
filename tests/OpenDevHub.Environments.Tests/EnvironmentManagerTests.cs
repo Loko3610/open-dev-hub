@@ -122,6 +122,14 @@ public sealed class EnvironmentManagerTests
         Assert.False(EnvironmentManager.IsUpdateAvailable("claude 1.4.0", "1.4.0"));
     }
 
+    [Fact]
+    public void EnvironmentManager_FallsBackToBuiltInModulesWhenInjectedWithEmptyEnumerable()
+    {
+        var manager = new EnvironmentManager(new FakeProcessRunner(), []);
+        Assert.NotEmpty(manager.GetModules());
+        Assert.Contains(manager.GetModules(), m => m.Id == "cli-agy");
+    }
+
     private sealed class FakeProcessRunner(Func<string, ProcessCaptureResult>? onCapture = null) : IProcessRunner
     {
         public IReadOnlyDictionary<string, string>? LastEnvironment { get; private set; }

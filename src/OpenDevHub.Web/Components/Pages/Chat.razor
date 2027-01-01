@@ -485,6 +485,13 @@
         {
             _timeline.Add(new AgentEvent(AgentEventKind.Error, "system", "Stopped by user.", IsError: true));
         }
+        catch (Exception ex)
+        {
+            var errEvt = new AgentEvent(AgentEventKind.Error, _selectedAgentHandle is { Length: > 0 } h ? h : "system",
+                $"Agent error: {ex.Message}", IsError: true);
+            _activity.ApplyEvent(errEvt);
+            _timeline.Add(errEvt);
+        }
         finally
         {
             _isRunning = false;

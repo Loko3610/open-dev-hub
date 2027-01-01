@@ -10,6 +10,7 @@
 @inject WorkspaceRegistry Workspaces
 @inject GitOperationsService GitOps
 @inject HubSessionState SessionState
+@inject IJSRuntime JS
 
 <MudContainer MaxWidth="MaxWidth.Large" Class="pa-4">
     <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
@@ -39,12 +40,12 @@
     <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
         <!-- TAB 1: AGENTS -->
         <MudTabPanel Text="Agents" Icon="@Icons.Material.Outlined.SmartToy">
-            <!-- AI CLI Downloader & Update Checker -->
+            <!-- STEP 1 & 2: Download CLI & Sign In -->
             <MudPaper Class="pa-4 mb-4" Outlined="true">
                 <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
                     <div>
-                        <MudText Typo="Typo.subtitle1" Style="font-weight:600;">AI CLI Tools &amp; Updates</MudText>
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Download, update, or authenticate coding agent CLIs directly on this VM.</MudText>
+                        <MudText Typo="Typo.subtitle1" Style="font-weight:600;">1. Download &amp; Sign In to AI CLIs</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Install a CLI on this VM, click Sign In to authenticate it, then create an Agent Profile below.</MudText>
                     </div>
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_isCheckingCliUpdates" OnClick="CheckCliUpdatesAsync">
                         @(_isCheckingCliUpdates ? "Checking…" : "Check for Updates")
@@ -76,7 +77,7 @@
                                     }
                                 </div>
                                 <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;" Class="mb-2">@cli.Module.Description</MudText>
-                                <div class="d-flex align-center gap-2">
+                                <div class="d-flex align-center gap-2 flex-wrap">
                                     <MudButton Size="Size.Small" Variant="@(cli.UpdateAvailable || !cli.IsInstalled ? Variant.Filled : Variant.Outlined)"
                                                Color="@(cli.UpdateAvailable ? Color.Warning : Color.Primary)"
                                                Disabled="_isInstallingEnv"
@@ -85,8 +86,16 @@
                                     </MudButton>
                                     @if (cli.IsInstalled && !string.IsNullOrWhiteSpace(cli.Module.AuthHint))
                                     {
-                                        <MudButton Size="Size.Small" Variant="Variant.Text" Href="/terminal">
-                                            Sign In (@cli.Module.AuthHint)
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Secondary"
+                                                   OnClick="@(() => StartInlineCliLoginAsync(cli.Module))">
+                                            2. Sign In (@cli.Module.AuthHint)
+                                        </MudButton>
+                                    }
+                                    @if (cli.IsInstalled && cli.Module.Id.StartsWith("cli-", StringComparison.Ordinal))
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Text"
+                                                   OnClick="@(() => SelectPresetForForm(cli.Module.Id[4..]))">
+                                            3. Use in Form ↓
                                         </MudButton>
                                     }
                                 </div>
@@ -104,10 +113,30 @@
                         }
                     </MudPaper>
                 }
+
+                @if (_activeCliLoginModule is not null)
+                {
+                    <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#070a0f; border-color:#10b981 !important;">
+                        <div class="d-flex align-center justify-space-between mb-2">
+                            <MudText Typo="Typo.subtitle2" Style="color:#6ee7b7;">
+                                Sign In: @_activeCliLoginModule.Name (<code>@_activeCliLoginModule.AuthHint</code>)
+                            </MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="CloseInlineCliLoginAsync">Close</MudButton>
+                        </div>
+                        <pre id="odh-cli-login-term"
+                             style="height:220px; margin:0; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#eef3f8; white-space:pre-wrap;"></pre>
+                        <div class="d-flex gap-2 mt-2 align-center">
+                            <MudTextField @bind-Value="_cliLoginInput" Placeholder="Type input / paste code and press Send (or press Enter)..."
+                                          Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" />
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="SendCliLoginInputAsync">Send</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendCliLoginRawAsync("\u0003"))">Ctrl+C</MudButton>
+                        </div>
+                    </MudPaper>
+                }
             </MudPaper>
 
             <MudPaper Class="pa-4 mb-4" Outlined="true">
-                <MudText Typo="Typo.subtitle1" Class="mb-3" Style="font-weight:600;">Add Agent Profile</MudText>
+                <MudText Typo="Typo.subtitle1" Class="mb-3" Style="font-weight:600;">2. Add Agent Profile</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="4">
                         <MudSelect T="AgentDriverKind" Value="_driver" ValueChanged="OnDriverChanged" Label="Connection Type" Variant="Variant.Outlined" Margin="Margin.Dense">
@@ -366,6 +395,8 @@
     private readonly List<string> _installLogs = [];
     private bool _isInstallingEnv;
     private bool _isCheckingCliUpdates;
+    private EnvironmentModuleDefinition? _activeCliLoginModule;
+    private string _cliLoginInput = "";
 
     // Workspaces
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
@@ -485,6 +516,39 @@
     {
         await Vault.DeleteSecretAsync(id);
         _secrets = await Vault.ListMetadataAsync();
+    }
+
+    private void SelectPresetForForm(string presetId)
+    {
+        _driver = AgentDriverKind.CliWrapper;
+        OnPresetChanged(presetId);
+    }
+
+    private async Task StartInlineCliLoginAsync(EnvironmentModuleDefinition mod)
+    {
+        _activeCliLoginModule = mod;
+        StateHasChanged();
+        await Task.Delay(50);
+        await JS.InvokeVoidAsync("openDevHubTerm.connect", "odh-cli-login-term", $"odh-auth-{mod.Id}");
+        await Task.Delay(350);
+        if (!string.IsNullOrWhiteSpace(mod.AuthHint))
+            await JS.InvokeVoidAsync("openDevHubTerm.send", $"export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:$PATH\" && {mod.AuthHint}\n");
+    }
+
+    private async Task SendCliLoginInputAsync()
+    {
+        var txt = _cliLoginInput;
+        _cliLoginInput = "";
+        await SendCliLoginRawAsync(txt + "\n");
+    }
+
+    private Task SendCliLoginRawAsync(string text) =>
+        JS.InvokeVoidAsync("openDevHubTerm.send", text).AsTask();
+
+    private async Task CloseInlineCliLoginAsync()
+    {
+        try { await JS.InvokeVoidAsync("openDevHubTerm.disconnect"); } catch { }
+        _activeCliLoginModule = null;
     }
 
     private async Task RefreshEnvironmentsAsync()
