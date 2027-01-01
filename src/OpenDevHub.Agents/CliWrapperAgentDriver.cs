@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using OpenDevHub.Security;
@@ -61,12 +62,30 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
             .Select(a => a.Handle)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var isStreamJson = psi.ArgumentList.Contains("stream-json");
+        var seenTools = new HashSet<string>(StringComparer.Ordinal);
+        var streamedText = false;
+        long totalInputTokens = 0;
+        long totalOutputTokens = 0;
+
         var channel = Channel.CreateUnbounded<AgentEvent>();
         using var proc = new Process { StartInfo = psi };
 
         proc.OutputDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
+
+            if (isStreamJson)
+            {
+                var parsed = ParseStreamJsonLine(e.Data, context.Agent.Handle, seenTools, peerHandles, streamedText);
+                if (parsed.EmittedText) streamedText = true;
+                if (parsed.InputTokens > 0) totalInputTokens = parsed.InputTokens;
+                if (parsed.OutputTokens > 0) totalOutputTokens = parsed.OutputTokens;
+                foreach (var ev in parsed.Events)
+                    channel.Writer.TryWrite(ev);
+                return;
+            }
+
             if (peerHandles.Count > 0 &&
                 TryParseHandoffLine(e.Data, out var target, out var task) &&
                 peerHandles.Contains(target))
@@ -102,7 +121,11 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
             {
                 await proc.WaitForExitAsync(cancellationToken);
                 channel.Writer.TryWrite(proc.ExitCode == 0
-                    ? new AgentEvent(AgentEventKind.Completed, context.Agent.Handle)
+                    ? new AgentEvent(
+                        AgentEventKind.Completed,
+                        context.Agent.Handle,
+                        InputTokens: totalInputTokens > 0 ? totalInputTokens : null,
+                        OutputTokens: totalOutputTokens > 0 ? totalOutputTokens : null)
                     : new AgentEvent(AgentEventKind.Error, context.Agent.Handle, $"CLI exited with code {proc.ExitCode}.", IsError: true));
             }
             catch (OperationCanceledException)
@@ -227,6 +250,164 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
             {context.Prompt}
             """;
     }
+
+    public sealed record StreamJsonParseResult(
+        IReadOnlyList<AgentEvent> Events,
+        bool EmittedText,
+        long InputTokens,
+        long OutputTokens);
+
+    public static StreamJsonParseResult ParseStreamJsonLine(
+        string rawLine,
+        string agentHandle,
+        ISet<string> seenTools,
+        IReadOnlySet<string> peerHandles,
+        bool alreadyStreamedText = false)
+    {
+        var line = rawLine.Trim();
+        if (line.Length == 0)
+            return new([], false, 0, 0);
+
+        if (!line.StartsWith('{'))
+            return new([new AgentEvent(AgentEventKind.TextDelta, agentHandle, rawLine + "\n")], true, 0, 0);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new([], false, 0, 0);
+
+            var events = new List<AgentEvent>();
+            var emittedText = false;
+            long inTok = 0, outTok = 0;
+
+            var evtType = GetStringProp(root, "event") ?? GetStringProp(root, "type") ?? "";
+            var step = root.TryGetProperty("step_update", out var su) && su.ValueKind == JsonValueKind.Object ? su
+                : root.TryGetProperty("step", out var st) && st.ValueKind == JsonValueKind.Object ? st
+                : root;
+            var resObj = root.TryGetProperty("result", out var ro) && ro.ValueKind == JsonValueKind.Object ? ro : root;
+            var stepType = GetStringProp(step, "step_type") ?? "";
+
+            // Streaming text delta (skip echoed user_input)
+            if (!stepType.Equals("user_input", StringComparison.OrdinalIgnoreCase))
+            {
+                var delta = GetStringProp(step, "text_delta") ?? GetStringProp(root, "text_delta");
+                if (!string.IsNullOrEmpty(delta))
+                {
+                    EmitTextOrHandoffs(delta, agentHandle, peerHandles, events);
+                    emittedText = true;
+                }
+            }
+
+            // Thinking / reasoning text
+            var thought = GetStringProp(step, "thought")
+                ?? GetStringProp(step, "thinking")
+                ?? GetStringProp(step, "thought_delta")
+                ?? GetStringProp(root, "thought");
+            if (!string.IsNullOrWhiteSpace(thought))
+                events.Add(new AgentEvent(AgentEventKind.ThinkingDelta, agentHandle, thought));
+
+            // Tool call info
+            if ((step.TryGetProperty("tool_info", out var toolInfo) || root.TryGetProperty("tool_info", out toolInfo)) &&
+                toolInfo.ValueKind == JsonValueKind.Object)
+            {
+                var toolName = GetStringProp(toolInfo, "name");
+                if (!string.IsNullOrWhiteSpace(toolName))
+                {
+                    var rawParams = GetRawProp(toolInfo, "parameters")
+                        ?? GetRawProp(toolInfo, "args")
+                        ?? GetRawProp(toolInfo, "arguments")
+                        ?? GetRawProp(toolInfo, "input")
+                        ?? GetRawProp(step, "parameters")
+                        ?? "";
+                    var key = $"{toolName}:{rawParams}";
+                    if (seenTools.Add(key))
+                        events.Add(new AgentEvent(AgentEventKind.ToolCallStarted, agentHandle, ToolName: toolName, ToolInput: rawParams));
+                }
+            }
+
+            // Terminal result event (captures usage + fallback response/error)
+            if (evtType.Equals("result", StringComparison.OrdinalIgnoreCase))
+            {
+                if ((resObj.TryGetProperty("usage", out var usage) || root.TryGetProperty("usage", out usage)) &&
+                    usage.ValueKind == JsonValueKind.Object)
+                {
+                    if (usage.TryGetProperty("input_tokens", out var iEl) && iEl.TryGetInt64(out var i)) inTok = i;
+                    if (usage.TryGetProperty("output_tokens", out var oEl) && oEl.TryGetInt64(out var o)) outTok = o;
+                }
+
+                var err = GetStringProp(resObj, "error") ?? GetStringProp(root, "error");
+                if (!string.IsNullOrWhiteSpace(err))
+                {
+                    events.Add(new AgentEvent(AgentEventKind.Error, agentHandle, err, IsError: true));
+                }
+                else if (!alreadyStreamedText && !emittedText)
+                {
+                    var finalText = GetStringProp(resObj, "response")
+                        ?? GetStringProp(resObj, "text")
+                        ?? GetStringProp(root, "response")
+                        ?? GetStringProp(root, "text");
+                    if (!string.IsNullOrEmpty(finalText))
+                    {
+                        EmitTextOrHandoffs(finalText, agentHandle, peerHandles, events);
+                        emittedText = true;
+                    }
+                }
+            }
+            else if (!alreadyStreamedText && !emittedText &&
+                     !stepType.Equals("user_input", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(GetStringProp(step, "state") ?? GetStringProp(step, "status"), "DONE", StringComparison.OrdinalIgnoreCase))
+            {
+                var doneText = GetStringProp(step, "text") ?? GetStringProp(step, "response");
+                if (string.IsNullOrEmpty(doneText) &&
+                    step.TryGetProperty("agent_response", out var ar) &&
+                    ar.ValueKind == JsonValueKind.Object)
+                    doneText = GetStringProp(ar, "text");
+
+                if (!string.IsNullOrEmpty(doneText))
+                {
+                    EmitTextOrHandoffs(doneText, agentHandle, peerHandles, events);
+                    emittedText = true;
+                }
+            }
+
+            return new(events, emittedText, inTok, outTok);
+        }
+        catch (JsonException)
+        {
+            return new([new AgentEvent(AgentEventKind.TextDelta, agentHandle, rawLine + "\n")], true, 0, 0);
+        }
+    }
+
+    private static void EmitTextOrHandoffs(
+        string text,
+        string agentHandle,
+        IReadOnlySet<string> peerHandles,
+        List<AgentEvent> events)
+    {
+        if (peerHandles.Count == 0 || !text.Contains("HANDOFF", StringComparison.OrdinalIgnoreCase))
+        {
+            events.Add(new AgentEvent(AgentEventKind.TextDelta, agentHandle, text));
+            return;
+        }
+
+        foreach (var line in text.Split('\n'))
+        {
+            if (TryParseHandoffLine(line, out var target, out var task) && peerHandles.Contains(target))
+                events.Add(new AgentEvent(AgentEventKind.AgentHandoff, agentHandle, Text: task, TargetAgentHandle: target));
+            else
+                events.Add(new AgentEvent(AgentEventKind.TextDelta, agentHandle, line + "\n"));
+        }
+    }
+
+    private static string? GetStringProp(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    private static string? GetRawProp(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var el)
+            ? (el.ValueKind == JsonValueKind.String ? el.GetString() : el.GetRawText())
+            : null;
 
     public static bool TryParseHandoffLine(string line, out string targetHandle, out string task)
     {

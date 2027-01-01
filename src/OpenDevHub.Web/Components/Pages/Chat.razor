@@ -189,9 +189,47 @@
                         }
                         else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
                         {
-                            <div style="background:#111114; border:1px solid #222229; border-radius:8px; padding:8px 11px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#b8b8c2;">
-                                <strong style="color:#f2f2f5;">[@item.AgentHandle] @item.ToolName</strong>: @(item.Text ?? item.ToolInput)
-                            </div>
+                            var steps = TryParsePlanSteps(item.ToolName, item.ToolInput);
+                            @if (steps is { Count: > 0 })
+                            {
+                                <div class="odh-steps-card">
+                                    @foreach (var step in steps)
+                                    {
+                                        var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
+                                        var isActive = step.Status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
+                                        <div class="odh-step-row @(isActive ? "active" : "")">
+                                            <MudIcon Icon="@(isDone ? Icons.Material.Outlined.CheckCircle : isActive ? Icons.Material.Outlined.Pending : Icons.Material.Outlined.RadioButtonUnchecked)"
+                                                     Size="Size.Small"
+                                                     Style="@($"font-size:15px; color:{(isDone ? "#6ee7b7" : isActive ? "#eef3f8" : "#5c6e84")};")" />
+                                            <span>@step.Title</span>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                var (verb, target) = FormatToolSummary(item.ToolName, item.ToolInput);
+                                <details class="odh-tool-row">
+                                    <summary class="odh-tool-summary">
+                                        <span class="odh-tool-verb">@verb</span>
+                                        @if (!string.IsNullOrWhiteSpace(target))
+                                        {
+                                            <span class="odh-tool-target">@target</span>
+                                        }
+                                        <span class="odh-tool-chevron">›</span>
+                                    </summary>
+                                    <div class="odh-tool-body">
+                                        @if (!string.IsNullOrWhiteSpace(item.ToolInput))
+                                        {
+                                            <pre>@item.ToolInput</pre>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(item.Text))
+                                        {
+                                            <pre style="border-top:1px solid #202d3f; padding-top:6px; margin-top:6px;">@item.Text</pre>
+                                        }
+                                    </div>
+                                </details>
+                            }
                         }
                         else if (item.AgentHandle == "user")
                         {
@@ -894,6 +932,16 @@
 
     private void AppendToTimeline(AgentEvent evt)
     {
+        if (evt.Kind == AgentEventKind.ToolCallCompleted &&
+            _timeline.Count > 0 &&
+            _timeline[^1].Kind == AgentEventKind.ToolCallStarted &&
+            _timeline[^1].AgentHandle.Equals(evt.AgentHandle, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_timeline[^1].ToolName, evt.ToolName, StringComparison.OrdinalIgnoreCase))
+        {
+            _timeline[^1] = _timeline[^1] with { Text = evt.Text, IsError = evt.IsError };
+            return;
+        }
+
         if ((evt.Kind is AgentEventKind.TextDelta or AgentEventKind.ThinkingDelta) &&
             _timeline.Count > 0 &&
             _timeline[^1].Kind == evt.Kind &&
@@ -903,6 +951,76 @@
             return;
         }
         _timeline.Add(evt);
+    }
+
+    private sealed record PlanStepItem(string Title, string Status);
+
+    private static IReadOnlyList<PlanStepItem>? TryParsePlanSteps(string? toolName, string? toolInput)
+    {
+        if (!string.Equals(toolName, "update_steps", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(toolInput))
+            return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(toolInput);
+            if (!doc.RootElement.TryGetProperty("steps", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return null;
+            var list = new List<PlanStepItem>();
+            foreach (var el in arr.EnumerateArray())
+            {
+                var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
+                var status = el.TryGetProperty("status", out var s) ? s.GetString() : "pending";
+                if (!string.IsNullOrWhiteSpace(title))
+                    list.Add(new PlanStepItem(title, status ?? "pending"));
+            }
+            return list;
+        }
+        catch { return null; }
+    }
+
+    private static (string Verb, string Target) FormatToolSummary(string? toolName, string? toolInput)
+    {
+        var name = toolName?.Trim() ?? "tool";
+        var verb = name.ToLowerInvariant() switch
+        {
+            "read_file" or "view_file" => "Read",
+            "edit_file" or "replace_file_content" or "multi_replace_file_content" => "Edited",
+            "write_file" or "write_to_file" => "Created",
+            "run_command" or "run_shell" => "Ran",
+            "list_files" or "list_dir" => "Listed",
+            "search_files" or "grep_search" or "find_by_name" => "Searched",
+            "search_web" => "Searched web",
+            _ => name.Replace('_', ' ')
+        };
+
+        var target = "";
+        if (!string.IsNullOrWhiteSpace(toolInput))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(toolInput);
+                var root = doc.RootElement;
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    foreach (var key in new[] { "toolSummary", "Path", "path", "CommandLine", "command", "query", "TargetFile", "DirectoryPath" })
+                    {
+                        if (root.TryGetProperty(key, out var val) && val.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            var s = val.GetString() ?? "";
+                            if (key is "Path" or "path" or "TargetFile")
+                                s = Path.GetFileName(s);
+                            target = s.Length > 72 ? s[..69] + "…" : s;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                target = toolInput.Length > 72 ? toolInput[..69] + "…" : toolInput;
+            }
+        }
+
+        return (verb, target);
     }
 
     private bool IsChoiceSelected(string qKey, string option) =>

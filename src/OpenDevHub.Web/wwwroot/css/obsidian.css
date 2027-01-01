@@ -439,3 +439,95 @@ h3.odh-md-h, h4.odh-md-h { font-size: 14.5px; }
     0%, 100% { opacity: 0.35; transform: scale(0.85); }
     50% { opacity: 1; transform: scale(1.15); }
 }
+
+/* Antigravity-style inline tool call & step rows */
+.odh-tool-row {
+    align-self: stretch;
+    margin: -4px 0;
+}
+
+.odh-tool-summary {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 13px;
+    color: var(--odh-muted);
+    padding: 2px 0;
+    transition: color 0.12s;
+}
+
+.odh-tool-summary::-webkit-details-marker {
+    display: none;
+}
+
+.odh-tool-summary:hover {
+    color: var(--odh-text);
+}
+
+.odh-tool-verb {
+    color: var(--odh-muted);
+}
+
+.odh-tool-target {
+    color: #c8d4e3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+}
+
+.odh-tool-chevron {
+    font-size: 14px;
+    color: var(--odh-dim);
+    transition: transform 0.12s;
+    display: inline-block;
+}
+
+.odh-tool-row[open] .odh-tool-chevron {
+    transform: rotate(90deg);
+}
+
+.odh-tool-body {
+    margin: 4px 0 6px;
+    padding: 8px 10px;
+    background: #080c12;
+    border: 1px solid var(--odh-border);
+    border-radius: 8px;
+    max-height: 220px;
+    overflow: auto;
+}
+
+.odh-tool-body pre {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--odh-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.odh-steps-card {
+    align-self: stretch;
+    background: #0a0f16;
+    border: 1px solid var(--odh-border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.odh-step-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+    color: var(--odh-muted);
+}
+
+.odh-step-row.active {
+    color: var(--odh-text);
+    font-weight: 600;
+}

@@ -221,22 +221,22 @@ public sealed class AgentModuleTests : IDisposable
         var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-medium", CliPresetId: "agy");
         var agyCtx = new AgentTurnContext(session, agyProfile, _tempDir, "Refactor auth", [], [agyProfile], InteractionMode: AgentInteractionMode.Plan, ReasoningEffort: "XHigh");
         var agyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx, agyPreset);
-        Assert.Equal(["--model", "gemini-4-neon-xhigh", "--mode", "plan", "-p", "Refactor auth"], agyArgs);
+        Assert.Equal(["--output-format", "stream-json", "--model", "gemini-4-neon-xhigh", "--mode", "plan", "-p", "Refactor auth"], agyArgs);
 
         // Legacy display name "Gemini Neon" maps to real agy model ID without --effort
         var legacyProfile = agyProfile with { ModelOrCommand = "Gemini Neon" };
         var legacyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = legacyProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Medium" }, agyPreset);
-        Assert.Equal(["--model", "gemini-4-neon-medium", "--mode", "accept-edits", "-p", "Refactor auth"], legacyArgs);
+        Assert.Equal(["--output-format", "stream-json", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "-p", "Refactor auth"], legacyArgs);
 
         // Default placeholder model with AskOnWriteAndShell passes --mode accept-edits
         var defaultProfile = agyProfile with { ModelOrCommand = ProviderModelCatalog.AgyDefaultModelLabel };
         var defaultArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = defaultProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
-        Assert.Equal(["--mode", "accept-edits", "-p", "Refactor auth"], defaultArgs);
+        Assert.Equal(["--output-format", "stream-json", "--mode", "accept-edits", "-p", "Refactor auth"], defaultArgs);
 
         // AutoApprove passes --dangerously-skip-permissions for agy
         var fullAccessProfile = defaultProfile with { ApprovalPolicy = ToolApprovalPolicy.AutoApprove };
         var fullArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = fullAccessProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
-        Assert.Equal(["--dangerously-skip-permissions", "-p", "Refactor auth"], fullArgs);
+        Assert.Equal(["--output-format", "stream-json", "--dangerously-skip-permissions", "-p", "Refactor auth"], fullArgs);
 
         // Custom template expands {model}, {reasoning}, and {prompt}
         var customProfile = agyProfile with { CliArgsTemplate = "--run {model} --lvl {reasoning} --msg {prompt}" };
@@ -412,6 +412,34 @@ public sealed class AgentModuleTests : IDisposable
 
         Assert.Equal("gemini-4-neon-high", observedModels["agy"]);
         Assert.Equal("default", observedModels["opencode"]);
+    }
+
+    [Fact]
+    public void CliWrapperAgentDriver_ParsesAgyStreamJsonToolCallsTextAndUsage()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var peers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opencode" };
+
+        const string toolLine = """{"event":"step_update","step_update":{"tool_info":{"name":"read_file","parameters":{"Path":"/repo/Program.cs"}}}}""";
+        var r1 = CliWrapperAgentDriver.ParseStreamJsonLine(toolLine, "agy", seen, peers);
+        var toolEvt = Assert.Single(r1.Events);
+        Assert.Equal(AgentEventKind.ToolCallStarted, toolEvt.Kind);
+        Assert.Equal("read_file", toolEvt.ToolName);
+        Assert.Contains("Program.cs", toolEvt.ToolInput);
+
+        // Duplicate tool_info is deduplicated
+        var r1Dup = CliWrapperAgentDriver.ParseStreamJsonLine(toolLine, "agy", seen, peers);
+        Assert.Empty(r1Dup.Events);
+
+        const string deltaLine = """{"event":"step_update","step_update":{"text_delta":"Checked.\nHANDOFF @opencode: Audit Program.cs"}}""";
+        var r2 = CliWrapperAgentDriver.ParseStreamJsonLine(deltaLine, "agy", seen, peers);
+        Assert.True(r2.EmittedText);
+        Assert.Contains(r2.Events, e => e.Kind == AgentEventKind.AgentHandoff && e.TargetAgentHandle == "opencode");
+
+        const string resultLine = """{"event":"result","usage":{"input_tokens":1500,"output_tokens":320}}""";
+        var r3 = CliWrapperAgentDriver.ParseStreamJsonLine(resultLine, "agy", seen, peers, alreadyStreamedText: true);
+        Assert.Equal(1500, r3.InputTokens);
+        Assert.Equal(320, r3.OutputTokens);
     }
 
     private static JsonElement Parse(string json)
