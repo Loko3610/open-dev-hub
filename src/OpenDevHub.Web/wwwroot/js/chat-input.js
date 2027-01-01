@@ -31,8 +31,12 @@ window.openDevHubChat = {
         ta.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ta.dataset.enterSends === "true") {
                 e.preventDefault();
-                const btn = document.getElementById(sendBtnId);
-                if (btn && !btn.disabled) btn.click();
+                if (dotNetRef) {
+                    dotNetRef.invokeMethodAsync("SubmitFromJsAsync", ta.value);
+                } else {
+                    const btn = document.getElementById(sendBtnId);
+                    if (btn && !btn.disabled) btn.click();
+                }
             }
         });
 
@@ -71,7 +75,14 @@ window.openDevHubChat = {
     resetHeight(textareaId) {
         const ta = document.getElementById(textareaId);
         if (!ta) return;
+        ta.value = "";
         ta.style.height = "auto";
         ta.style.overflowY = "hidden";
+    },
+
+    scrollToBottom(elementId) {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        el.scrollTop = el.scrollHeight;
     }
 };

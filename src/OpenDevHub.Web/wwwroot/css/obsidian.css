@@ -412,3 +412,30 @@ h3.odh-md-h, h4.odh-md-h { font-size: 14.5px; }
     accent-color: var(--odh-accent);
     cursor: pointer;
 }
+
+.odh-working-indicator {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 9px;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    color: #6ee7b7;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+.odh-pulse-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--odh-accent);
+    animation: odh-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes odh-pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1.15); }
+}
