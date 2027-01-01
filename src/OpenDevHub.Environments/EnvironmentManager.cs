@@ -26,25 +26,32 @@ public sealed partial class EnvironmentManager
         CancellationToken cancellationToken = default)
     {
         var module = RequireModule(moduleId);
-        var result = await _runner.RunBashCaptureAsync(module.DetectCommand, cancellationToken: cancellationToken);
-        var installed = result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StdOut);
-        var installedVer = installed ? result.StdOut : null;
-
-        string? latestVer = null;
-        var updateAvailable = false;
-
-        if (checkForUpdate && !string.IsNullOrWhiteSpace(module.LatestVersionCommand))
+        try
         {
-            var latestRes = await _runner.RunBashCaptureAsync(module.LatestVersionCommand, cancellationToken: cancellationToken);
-            if (latestRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(latestRes.StdOut))
-            {
-                latestVer = latestRes.StdOut;
-                if (installedVer is not null)
-                    updateAvailable = IsUpdateAvailable(installedVer, latestVer);
-            }
-        }
+            var result = await _runner.RunBashCaptureAsync(module.DetectCommand, cancellationToken: cancellationToken);
+            var installed = result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StdOut);
+            var installedVer = installed ? result.StdOut : null;
 
-        return new EnvironmentModuleStatus(module, installed, installedVer, latestVer, updateAvailable);
+            string? latestVer = null;
+            var updateAvailable = false;
+
+            if (checkForUpdate && !string.IsNullOrWhiteSpace(module.LatestVersionCommand))
+            {
+                var latestRes = await _runner.RunBashCaptureAsync(module.LatestVersionCommand, cancellationToken: cancellationToken);
+                if (latestRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(latestRes.StdOut))
+                {
+                    latestVer = latestRes.StdOut;
+                    if (installedVer is not null)
+                        updateAvailable = IsUpdateAvailable(installedVer, latestVer);
+                }
+            }
+
+            return new EnvironmentModuleStatus(module, installed, installedVer, latestVer, updateAvailable);
+        }
+        catch
+        {
+            return new EnvironmentModuleStatus(module, IsInstalled: false, InstalledVersion: null);
+        }
     }
 
     public async Task<IReadOnlyList<EnvironmentModuleStatus>> GetAllStatusesAsync(

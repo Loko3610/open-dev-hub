@@ -59,6 +59,8 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
             psi.ArgumentList.Add(context.Prompt);
         }
 
+        psi.Environment["SSH_CONNECTION"] = "1";
+
         if (secretStore is not null &&
             !string.IsNullOrWhiteSpace(context.Agent.CredentialSecretId) &&
             !string.IsNullOrWhiteSpace(preset?.EnvApiKeyName))

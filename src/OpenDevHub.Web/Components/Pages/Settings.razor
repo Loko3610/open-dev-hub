@@ -107,14 +107,12 @@
             </MudPaper>
 
             <MudPaper Class="pa-4 mb-4" Outlined="true">
-                <MudText Typo="Typo.subtitle1" Class="mb-3">Add Agent Profile</MudText>
+                <MudText Typo="Typo.subtitle1" Class="mb-3" Style="font-weight:600;">Add Agent Profile</MudText>
                 <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_handle" Label="Handle (e.g. coder)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
                     <MudItem xs="12" sm="4">
-                        <MudSelect T="AgentDriverKind" Value="_driver" ValueChanged="OnDriverChanged" Label="Driver" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper</MudSelectItem>
-                            <MudSelectItem Value="AgentDriverKind.OpenAiCompatible">OpenAI / OpenRouter</MudSelectItem>
+                        <MudSelect T="AgentDriverKind" Value="_driver" ValueChanged="OnDriverChanged" Label="Connection Type" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper (agy, claude, gemini, codex)</MudSelectItem>
+                            <MudSelectItem Value="AgentDriverKind.OpenAiCompatible">OpenAI / OpenRouter API</MudSelectItem>
                             <MudSelectItem Value="AgentDriverKind.Anthropic">Anthropic API</MudSelectItem>
                             <MudSelectItem Value="AgentDriverKind.LocalOllama">Local Ollama</MudSelectItem>
                         </MudSelect>
@@ -130,8 +128,10 @@
                             </MudSelect>
                         </MudItem>
                     }
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_handle" Label="Handle (e.g. agy, coder)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
                     <MudItem xs="12" sm="4">
-                        <MudSelect T="string" @bind-Value="_modelOrCommand" Label="Model / CLI Command" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelect T="string" @bind-Value="_modelOrCommand" Label="Model" Variant="Variant.Outlined" Margin="Margin.Dense">
                             @foreach (var m in SelectedProviderCaps.Models)
                             {
                                 <MudSelectItem Value="@m">@m</MudSelectItem>
@@ -153,8 +153,11 @@
                             <MudSelectItem Value="ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
                         </MudSelect>
                     </MudItem>
-                    <MudItem xs="12" sm="6"><MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="6" Class="d-flex align-center gap-3">
+                    @if (_driver != AgentDriverKind.CliWrapper)
+                    {
+                        <MudItem xs="12" sm="4"><MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    }
+                    <MudItem xs="12" sm="4" Class="d-flex align-center gap-3">
                         <MudCheckBox @bind-Value="_isCoordinator" Label="Coordinator Agent" />
                         <MudSpacer />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveProfileAsync">Save Agent</MudButton>
@@ -342,6 +345,12 @@
         var caps = SelectedProviderCaps;
         _modelOrCommand = caps.DefaultModel;
         _defaultReasoning = caps.DefaultReasoning;
+        var preset = CliAgentPresets.Find(presetId);
+        if (preset is not null && preset.Id != "custom")
+        {
+            _handle = preset.Id;
+            _name = preset.Name;
+        }
     }
 
     // Credentials
@@ -367,10 +376,22 @@
         var ver = Assembly.GetEntryAssembly()?.GetName().Version;
         if (ver is not null) _currentHubVersion = $"v{ver.Major}.{ver.Minor}.{ver.Build}";
 
+        // Seed module lists synchronously so CLI download cards render immediately (0ms)
+        _envStatuses = EnvManager.GetModules()
+            .Select(m => new EnvironmentModuleStatus(m, IsInstalled: false, InstalledVersion: null))
+            .ToList();
+        _aiCliStatuses = _envStatuses.Where(s => s.Module.Category == ModuleCategory.AiTool).ToList();
+
         _profiles = await AgentStore.ListProfilesAsync();
         _secrets = await Vault.ListMetadataAsync();
         _workspaces = await Workspaces.ListAsync();
-        await RefreshEnvironmentsAsync();
+
+        // Populate live installed versions asynchronously without blocking initial render
+        _ = Task.Run(async () =>
+        {
+            await RefreshEnvironmentsAsync();
+            await InvokeAsync(StateHasChanged);
+        });
     }
 
     private async Task CheckHubUpdateAsync()

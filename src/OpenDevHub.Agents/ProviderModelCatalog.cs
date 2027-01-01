@@ -31,10 +31,17 @@ public static class ProviderModelCatalog
                 "gpt-5",
                 "Medium"),
 
-            "gemini" or "agy" => new(
+            "agy" => new(
+                key,
+                ["Default (agy active model)", "Gemini Neon", "Gemini Carbon", "Gemini Helium", "Gemini Hydrogen", "Orchestrator (Neon)"],
+                ["Low", "Medium", "High", "XHigh"],
+                "Default (agy active model)",
+                "Medium"),
+
+            "gemini" => new(
                 key,
                 ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
-                ["Low", "Medium", "High", "XHigh"],
+                ["Low", "Medium", "High"],
                 "gemini-2.5-pro",
                 "Medium"),
 
