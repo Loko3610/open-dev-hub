@@ -132,13 +132,16 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
 
             var hasConcreteModel = !string.IsNullOrWhiteSpace(model)
                 && !model.Equals("default", StringComparison.OrdinalIgnoreCase)
-                && !model.Equals(ProviderModelCatalog.AgyDefaultModelLabel, StringComparison.OrdinalIgnoreCase)
+                && !model.StartsWith("Default (", StringComparison.OrdinalIgnoreCase)
                 && !model.Equals(preset.Command, StringComparison.OrdinalIgnoreCase);
 
             if (!string.IsNullOrEmpty(preset.ModelFlag) && hasConcreteModel)
             {
+                var resolvedModel = preset.Id.Equals("agy", StringComparison.OrdinalIgnoreCase)
+                    ? NormalizeAgyModel(model, reasoning)
+                    : model;
                 args.Add(preset.ModelFlag);
-                args.Add(model);
+                args.Add(resolvedModel);
             }
 
             var hasConcreteReasoning = !string.IsNullOrWhiteSpace(reasoning)
@@ -165,9 +168,9 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
                 }
                 else
                 {
-                    // Headless -p mode cannot prompt interactively; use --mode auto so read/workspace tools aren't auto-denied
+                    // Avoid --mode auto which fails on Ubuntu 24.04 AppArmor userns restriction
                     args.Add("--mode");
-                    args.Add("auto");
+                    args.Add("accept-edits");
                 }
             }
             else if (preset.Id.Equals("claude", StringComparison.OrdinalIgnoreCase) &&
@@ -194,10 +197,56 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
         return stdout is null ? [] : ProviderModelCatalog.ParseAgyModelsOutput(stdout);
     }
 
+    public static async Task<IReadOnlyList<string>> DiscoverOpenCodeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        var stdout = await RunQuickCliCommandAsync("opencode", ["models"], TimeSpan.FromSeconds(8), cancellationToken);
+        return stdout is null ? [] : ProviderModelCatalog.ParseAgyModelsOutput(stdout);
+    }
+
     public static async Task<IReadOnlyList<QuotaBucket>> FetchAgyUsageBucketsAsync(CancellationToken cancellationToken = default)
     {
         var stdout = await RunQuickCliCommandAsync("agy", ["usage", "--json"], TimeSpan.FromSeconds(8), cancellationToken);
         return stdout is null ? [] : ProviderModelCatalog.ParseAgyUsageBuckets(stdout);
+    }
+
+    private static string NormalizeAgyModel(string model, string reasoning)
+    {
+        var effort = reasoning.Trim().ToLowerInvariant() switch
+        {
+            "low" or "medium" or "high" or "xhigh" => reasoning.Trim().ToLowerInvariant(),
+            _ => "medium"
+        };
+
+        // Map legacy display names saved in older profiles to real agy model IDs
+        var normalized = model.Trim() switch
+        {
+            "Gemini Neon" => $"gemini-4-neon-{effort}",
+            "Gemini Carbon" => $"gemini-4-carbon-{(effort == "xhigh" ? "high" : effort)}",
+            "Gemini Helium" => $"gemini-helium-{effort}",
+            "Gemini Hydrogen" => $"gemini-4-hydrogen-{effort}",
+            "Orchestrator (Neon)" => "gemini-pro-orchestrator-neon",
+            "Orchestrator (Carbon)" => "gemini-pro-orchestrator",
+            _ => model.Trim()
+        };
+
+        // If the model ID already encodes an effort suffix (e.g. gemini-4-neon-medium), align it with the selected reasoning level
+        string[] suffixes = ["-xhigh", "-high", "-medium", "-low"];
+        foreach (var suffix in suffixes)
+        {
+            if (normalized.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(reasoning) &&
+                !reasoning.Equals("default", StringComparison.OrdinalIgnoreCase) &&
+                !reasoning.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                var baseId = normalized[..^suffix.Length];
+                var targetEffort = effort == "xhigh" && (baseId.Contains("carbon", StringComparison.OrdinalIgnoreCase) || baseId.Contains("claude", StringComparison.OrdinalIgnoreCase))
+                    ? "high"
+                    : effort;
+                return $"{baseId}-{targetEffort}";
+            }
+        }
+
+        return normalized;
     }
 
     private static (string ResolvedCommand, string FullPathEnv) ResolveExecutable(string command)

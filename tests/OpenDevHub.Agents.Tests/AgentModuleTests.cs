@@ -218,15 +218,20 @@ public sealed class AgentModuleTests : IDisposable
         var session = new AgentSession("s1", "ws1", "Test", ["agy"], null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
         var agyPreset = CliAgentPresets.Find("agy")!;
 
-        var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-high", CliPresetId: "agy");
+        var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-medium", CliPresetId: "agy");
         var agyCtx = new AgentTurnContext(session, agyProfile, _tempDir, "Refactor auth", [], [agyProfile], InteractionMode: AgentInteractionMode.Plan, ReasoningEffort: "XHigh");
         var agyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx, agyPreset);
-        Assert.Equal(["--model", "gemini-4-neon-high", "--effort", "xhigh", "--mode", "plan", "-p", "Refactor auth"], agyArgs);
+        Assert.Equal(["--model", "gemini-4-neon-xhigh", "--mode", "plan", "-p", "Refactor auth"], agyArgs);
 
-        // Default placeholder model with AskOnWriteAndShell passes --mode auto so headless agy doesn't auto-deny
+        // Legacy display name "Gemini Neon" maps to real agy model ID without --effort
+        var legacyProfile = agyProfile with { ModelOrCommand = "Gemini Neon" };
+        var legacyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = legacyProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Medium" }, agyPreset);
+        Assert.Equal(["--model", "gemini-4-neon-medium", "--mode", "accept-edits", "-p", "Refactor auth"], legacyArgs);
+
+        // Default placeholder model with AskOnWriteAndShell passes --mode accept-edits
         var defaultProfile = agyProfile with { ModelOrCommand = ProviderModelCatalog.AgyDefaultModelLabel };
         var defaultArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = defaultProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
-        Assert.Equal(["--mode", "auto", "-p", "Refactor auth"], defaultArgs);
+        Assert.Equal(["--mode", "accept-edits", "-p", "Refactor auth"], defaultArgs);
 
         // AutoApprove passes --dangerously-skip-permissions for agy
         var fullAccessProfile = defaultProfile with { ApprovalPolicy = ToolApprovalPolicy.AutoApprove };
@@ -236,7 +241,7 @@ public sealed class AgentModuleTests : IDisposable
         // Custom template expands {model}, {reasoning}, and {prompt}
         var customProfile = agyProfile with { CliArgsTemplate = "--run {model} --lvl {reasoning} --msg {prompt}" };
         var customArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = customProfile }, agyPreset);
-        Assert.Equal(["--run", "gemini-4-neon-high", "--lvl", "xhigh", "--msg", "Refactor auth"], customArgs);
+        Assert.Equal(["--run", "gemini-4-neon-medium", "--lvl", "xhigh", "--msg", "Refactor auth"], customArgs);
     }
 
     [Fact]
@@ -333,6 +338,29 @@ public sealed class AgentModuleTests : IDisposable
 
         var agy = summaries.Single(s => s.ProviderKey == "agy");
         Assert.Equal(1, agy.RequestCount);
+    }
+
+    [Fact]
+    public async Task Drivers_DiscoverOpenAiAndAnthropicModels_AndClaudeDefaultSkipsModelFlag()
+    {
+        const string openAiModelsJson = """{"data":[{"id":"gpt-5"},{"id":"o4-mini"}]}""";
+        const string anthropicModelsJson = """{"data":[{"id":"claude-sonnet-4-5-20250929"},{"id":"claude-opus-4-5"}]}""";
+
+        using var openAiHttp = new HttpClient(new QueueHttpHandler([openAiModelsJson]));
+        var openAi = new OpenAiCompatibleAgentDriver(openAiHttp, new WorkspaceToolExecutor());
+        Assert.Equal(["gpt-5", "o4-mini"], await openAi.DiscoverModelsAsync("https://api.openai.com/v1", "sk-test"));
+
+        using var anthropicHttp = new HttpClient(new QueueHttpHandler([anthropicModelsJson]));
+        var anthropic = new AnthropicAgentDriver(anthropicHttp, new WorkspaceToolExecutor());
+        Assert.Equal(["claude-sonnet-4-5-20250929", "claude-opus-4-5"], await anthropic.DiscoverModelsAsync("sk-ant-test"));
+
+        var claudePreset = CliAgentPresets.Find("claude")!;
+        var session = new AgentSession("s1", "ws1", "Test", ["claude"], null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var claudeProfile = new AgentProfile("c1", "claude", "Claude", AgentDriverKind.CliWrapper, ProviderModelCatalog.ClaudeDefaultModelLabel, CliPresetId: "claude");
+        var claudeArgs = CliWrapperAgentDriver.BuildArguments(
+            new AgentTurnContext(session, claudeProfile, _tempDir, "Hello", [], [claudeProfile], ReasoningEffort: "High"),
+            claudePreset);
+        Assert.Equal(["--output-format", "text", "--effort", "high", "-p", "Hello"], claudeArgs);
     }
 
     private static JsonElement Parse(string json)

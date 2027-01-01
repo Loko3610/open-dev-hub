@@ -17,6 +17,7 @@ public sealed record ProviderCapabilities(
 public static class ProviderModelCatalog
 {
     public const string AgyDefaultModelLabel = "Default (agy active model)";
+    public const string ClaudeDefaultModelLabel = "Default (claude active model)";
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<string>> DiscoveredModels =
         new(StringComparer.OrdinalIgnoreCase);
@@ -27,8 +28,12 @@ public static class ProviderModelCatalog
         var cleaned = models.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (cleaned.Count == 0) return;
 
-        if (key == "agy" && !cleaned.Contains(AgyDefaultModelLabel, StringComparer.OrdinalIgnoreCase))
-            cleaned.Insert(0, AgyDefaultModelLabel);
+        if (key is "agy" or "claude")
+        {
+            var defaultLabel = key == "agy" ? AgyDefaultModelLabel : ClaudeDefaultModelLabel;
+            if (!cleaned.Contains(defaultLabel, StringComparer.OrdinalIgnoreCase))
+                cleaned.Insert(0, defaultLabel);
+        }
 
         DiscoveredModels[key] = cleaned;
     }
@@ -46,11 +51,18 @@ public static class ProviderModelCatalog
         var key = ResolveProviderKey(driverKind, cliPresetId);
         var baseline = key switch
         {
-            "anthropic" or "claude" => new ProviderCapabilities(
+            "anthropic" => new ProviderCapabilities(
                 key,
                 ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
                 ["Off", "Low", "Medium", "High", "Max"],
                 "claude-sonnet-4-5",
+                "Medium"),
+
+            "claude" => new ProviderCapabilities(
+                key,
+                [ClaudeDefaultModelLabel, "sonnet", "opus", "haiku"],
+                ["Off", "Low", "Medium", "High", "Max"],
+                ClaudeDefaultModelLabel,
                 "Medium"),
 
             "openai" or "codex" => new ProviderCapabilities(
@@ -245,5 +257,74 @@ public static class ProviderModelCatalog
         };
 
         return Math.Round((inputTokens / 1_000_000m) * inPerM + (outputTokens / 1_000_000m) * outPerM, 6);
+    }
+
+    /// <summary>
+    /// Best-effort background refresh of live models from installed CLIs (agy, opencode),
+    /// local Ollama, and any unlocked OpenAI / Anthropic API keys in the Vault.
+    /// </summary>
+    public static async Task RefreshAllLiveModelsAsync(
+        OpenAiCompatibleAgentDriver openAiDriver,
+        AnthropicAgentDriver anthropicDriver,
+        OpenDevHub.Security.ISecretStore? secrets = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tasks = new List<Task>
+        {
+            Task.Run(async () =>
+            {
+                var agy = await CliWrapperAgentDriver.DiscoverAgyModelsAsync(cancellationToken);
+                if (agy.Count > 0) SetDiscoveredModels("agy", agy);
+            }, cancellationToken),
+            Task.Run(async () =>
+            {
+                var oc = await CliWrapperAgentDriver.DiscoverOpenCodeModelsAsync(cancellationToken);
+                if (oc.Count > 0) SetDiscoveredModels("opencode", oc);
+            }, cancellationToken),
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var ollama = await openAiDriver.DiscoverLocalModelsAsync(cancellationToken: cancellationToken);
+                    if (ollama.Count > 0) SetDiscoveredModels("ollama", ollama);
+                }
+                catch { /* Ollama may not be installed/running */ }
+            }, cancellationToken)
+        };
+
+        if (secrets is { IsUnlocked: true })
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    var aiSecrets = await secrets.ListMetadataAsync(OpenDevHub.Security.SecretCategory.AiProvider, cancellationToken);
+                    var openAiMeta = aiSecrets.FirstOrDefault(s => s.ProviderKey.Equals("openai", StringComparison.OrdinalIgnoreCase));
+                    if (openAiMeta is not null)
+                    {
+                        var key = await secrets.GetSecretAsync(openAiMeta.Id, cancellationToken);
+                        if (!string.IsNullOrEmpty(key))
+                        {
+                            var models = await openAiDriver.DiscoverModelsAsync("https://api.openai.com/v1", key, cancellationToken);
+                            if (models.Count > 0) SetDiscoveredModels("openai", models);
+                        }
+                    }
+
+                    var anthropicMeta = aiSecrets.FirstOrDefault(s => s.ProviderKey.Equals("anthropic", StringComparison.OrdinalIgnoreCase));
+                    if (anthropicMeta is not null)
+                    {
+                        var key = await secrets.GetSecretAsync(anthropicMeta.Id, cancellationToken);
+                        if (!string.IsNullOrEmpty(key))
+                        {
+                            var models = await anthropicDriver.DiscoverModelsAsync(key, cancellationToken: cancellationToken);
+                            if (models.Count > 0) SetDiscoveredModels("anthropic", models);
+                        }
+                    }
+                }
+                catch { /* best-effort API model discovery */ }
+            }, cancellationToken));
+        }
+
+        await Task.WhenAll(tasks);
     }
 }

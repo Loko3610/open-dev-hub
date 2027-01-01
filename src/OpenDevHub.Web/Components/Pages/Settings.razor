@@ -3,6 +3,7 @@
 @using System.Reflection
 @inject AgentStore AgentStore
 @inject OpenAiCompatibleAgentDriver OpenAiDriver
+@inject AnthropicAgentDriver AnthropicDriver
 @inject MasterVaultService Vault
 @inject OAuthDeviceFlowClient DeviceFlow
 @inject EnvironmentManager EnvManager
@@ -423,7 +424,7 @@
 
     // Agents
     private IReadOnlyList<AgentProfile> _profiles = [];
-    private string _handle = "", _name = "", _cliPresetId = "claude", _modelOrCommand = "claude-sonnet-4-5", _defaultReasoning = "Medium", _endpointUrl = "";
+    private string _handle = "", _name = "", _cliPresetId = "claude", _modelOrCommand = ProviderModelCatalog.ClaudeDefaultModelLabel, _defaultReasoning = "Medium", _endpointUrl = "";
     private AgentDriverKind _driver = AgentDriverKind.CliWrapper;
     private ToolApprovalPolicy _policy = ToolApprovalPolicy.AskOnWriteAndShell;
     private bool _isCoordinator;
@@ -488,18 +489,7 @@
         {
             try
             {
-                var agyModels = await CliWrapperAgentDriver.DiscoverAgyModelsAsync();
-                if (agyModels.Count > 0)
-                    ProviderModelCatalog.SetDiscoveredModels("agy", agyModels);
-
-                try
-                {
-                    var ollamaModels = await OpenAiDriver.DiscoverLocalModelsAsync();
-                    if (ollamaModels.Count > 0)
-                        ProviderModelCatalog.SetDiscoveredModels("ollama", ollamaModels);
-                }
-                catch { /* Ollama may not be installed/running */ }
-
+                await ProviderModelCatalog.RefreshAllLiveModelsAsync(OpenAiDriver, AnthropicDriver, Vault);
                 await InvokeAsync(StateHasChanged);
             }
             catch { /* best-effort live model discovery */ }
@@ -608,6 +598,15 @@
         _secrets = await Vault.ListMetadataAsync();
         _secretValue = _secretLabel = "";
         Notify("API key encrypted and stored in Vault.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ProviderModelCatalog.RefreshAllLiveModelsAsync(OpenAiDriver, AnthropicDriver, Vault);
+                await InvokeAsync(StateHasChanged);
+            }
+            catch { }
+        });
     }
 
     private async Task DeleteSecretAsync(string id)

@@ -126,4 +126,33 @@ public sealed class AnthropicAgentDriver(
 
         yield return new AgentEvent(AgentEventKind.Error, context.Agent.Handle, "Reached maximum tool-call iterations.", IsError: true);
     }
+
+    public async Task<IReadOnlyList<string>> DiscoverModelsAsync(
+        string apiKey,
+        string? endpointBaseUrl = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey)) return [];
+        var url = string.IsNullOrWhiteSpace(endpointBaseUrl)
+            ? "https://api.anthropic.com/v1/models"
+            : $"{endpointBaseUrl.TrimEnd('/')}/v1/models";
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Add("x-api-key", apiKey);
+        req.Headers.Add("anthropic-version", "2023-06-01");
+
+        using var resp = await http.SendAsync(req, cancellationToken);
+        if (!resp.IsSuccessStatusCode) return [];
+
+        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            return [];
+
+        return data.EnumerateArray()
+            .Select(m => m.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "")
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 }

@@ -5,6 +5,8 @@
 @inject WorkspaceRegistry Workspaces
 @inject ProviderUsageCache UsageCache
 @inject OpenAiCompatibleAgentDriver OpenAiDriver
+@inject AnthropicAgentDriver AnthropicDriver
+@inject ISecretStore Secrets
 @inject HubSessionState SessionState
 @inject IJSRuntime JS
 
@@ -482,16 +484,9 @@
         {
             try
             {
-                var agyTask = CliWrapperAgentDriver.DiscoverAgyModelsAsync();
-                var ollamaTask = DiscoverOllamaSafeAsync();
-                var usageTask = UsageCache.RefreshAsync();
-                await Task.WhenAll(agyTask, ollamaTask, usageTask);
-
-                if (agyTask.Result.Count > 0)
-                    ProviderModelCatalog.SetDiscoveredModels("agy", agyTask.Result);
-                if (ollamaTask.Result.Count > 0)
-                    ProviderModelCatalog.SetDiscoveredModels("ollama", ollamaTask.Result);
-
+                await Task.WhenAll(
+                    ProviderModelCatalog.RefreshAllLiveModelsAsync(OpenAiDriver, AnthropicDriver, Secrets),
+                    UsageCache.RefreshAsync());
                 await InvokeAsync(StateHasChanged);
             }
             catch { /* best-effort background refresh */ }
@@ -554,12 +549,6 @@
             ? CurrentTargetProfile!.ModelOrCommand
             : caps.DefaultModel;
         _selectedReasoning = CurrentTargetProfile?.DefaultReasoning ?? caps.DefaultReasoning;
-    }
-
-    private async Task<IReadOnlyList<string>> DiscoverOllamaSafeAsync()
-    {
-        try { return await OpenAiDriver.DiscoverLocalModelsAsync(); }
-        catch { return []; }
     }
 
     private void ApplyStarter(string prompt, AgentInteractionMode mode = AgentInteractionMode.Chat)

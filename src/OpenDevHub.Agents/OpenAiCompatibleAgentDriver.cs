@@ -154,6 +154,33 @@ public sealed class OpenAiCompatibleAgentDriver(
             .ToList();
     }
 
+    public async Task<IReadOnlyList<string>> DiscoverModelsAsync(
+        string endpointBaseUrl,
+        string? apiKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var clean = endpointBaseUrl.TrimEnd('/');
+        var url = clean.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? $"{clean}/models" : $"{clean}/v1/models";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrEmpty(apiKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+        using var resp = await http.SendAsync(req, cancellationToken);
+        if (!resp.IsSuccessStatusCode) return [];
+
+        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            return [];
+
+        return data.EnumerateArray()
+            .Select(m => m.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "")
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private static List<object> BuildInitialMessages(AgentTurnContext context)
     {
         var list = new List<object>();
