@@ -214,8 +214,8 @@ select_storage() {
     fi
 
     local -a storages=() local_items=() net_items=()
-    local name stype status total used avail pct
-    while read -r name stype status total used avail pct; do
+    local name stype status avail
+    while read -r name stype status _ _ avail _; do
         [[ "$status" == "active" ]] || continue
         storages+=("$name")
         local avail_gb
