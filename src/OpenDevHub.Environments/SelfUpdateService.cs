@@ -57,6 +57,29 @@ public sealed class SelfUpdateService
             ReleaseNotesUrl: htmlUrl);
     }
 
+    /// <summary>
+    /// Launches ~/.local/bin/open-dev-hub-update in a detached transient systemd unit so stopping
+    /// open-dev-hub.service during the binary swap does not kill the updater mid-extract.
+    /// </summary>
+    public static async Task<ProcessCaptureResult> TriggerSelfUpdateAsync(
+        IProcessRunner runner,
+        CancellationToken cancellationToken = default)
+    {
+        const string script = """
+            set -Eeuo pipefail
+            updater="$HOME/.local/bin/open-dev-hub-update"
+            [[ -x "$updater" ]] || { echo "Updater script not found at $updater (only available on Proxmox VM installs)." >&2; exit 1; }
+            if command -v systemd-run &>/dev/null; then
+                sudo systemd-run --unit="open-dev-hub-update-$(date +%s)" --collect --uid="$USER" "$updater"
+            else
+                nohup setsid "$updater" >/tmp/open-dev-hub-update.log 2>&1 </dev/null &
+            fi
+            echo "Self-update started. Service will restart shortly."
+            """;
+
+        return await runner.RunBashCaptureAsync(script, cancellationToken: cancellationToken);
+    }
+
     public static bool IsNewerVersion(string currentVersion, string candidateVersion)
     {
         if (!TryParseSemVer(currentVersion, out var current) ||

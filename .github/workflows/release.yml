@@ -35,10 +35,13 @@ jobs:
 
       - name: Publish Self-Contained linux-x64 Binary
         run: |
+          VER_NUM="${{ steps.ver.outputs.tag }}"
+          VER_NUM="${VER_NUM#v}"
           dotnet publish src/OpenDevHub.Web/OpenDevHub.Web.csproj \
             -c Release \
             -r linux-x64 \
             --self-contained true \
+            -p:Version="${VER_NUM}" \
             -o publish/linux-x64
 
       - name: Package Tarball & SHA256SUMS

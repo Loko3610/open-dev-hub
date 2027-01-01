@@ -1,15 +1,35 @@
 @page "/settings"
 @attribute [Authorize]
+@using System.Reflection
 @inject AgentStore AgentStore
 @inject MasterVaultService Vault
 @inject OAuthDeviceFlowClient DeviceFlow
 @inject EnvironmentManager EnvManager
+@inject SelfUpdateService Updater
+@inject IProcessRunner ProcessRunner
 @inject WorkspaceRegistry Workspaces
 @inject GitOperationsService GitOps
 @inject HubSessionState SessionState
 
 <MudContainer MaxWidth="MaxWidth.Large" Class="pa-4">
-    <MudText Typo="Typo.h5" Class="mb-3" Style="font-weight:700;">Settings</MudText>
+    <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
+        <div>
+            <MudText Typo="Typo.h5" Style="font-weight:700;">Settings</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">Open Dev Hub @_currentHubVersion</MudText>
+        </div>
+
+        <div class="d-flex align-center gap-2">
+            @if (_hubUpdate is { UpdateAvailable: true })
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" Disabled="_isUpdatingHub" OnClick="ApplyHubUpdateAsync">
+                    @(_isUpdatingHub ? "Updating & Restarting…" : $"Update to {_hubUpdate.LatestVersion} & Restart")
+                </MudButton>
+            }
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_isCheckingHubUpdate" OnClick="CheckHubUpdateAsync">
+                @(_isCheckingHubUpdate ? "Checking…" : "Check Hub Updates")
+            </MudButton>
+        </div>
+    </div>
 
     @if (!string.IsNullOrEmpty(_statusMessage))
     {
@@ -293,6 +313,10 @@
 @code {
     private string? _statusMessage;
     private bool _statusIsError;
+    private string _currentHubVersion = "v0.1.0";
+    private ReleaseUpdateInfo? _hubUpdate;
+    private bool _isCheckingHubUpdate;
+    private bool _isUpdatingHub;
 
     // Agents
     private IReadOnlyList<AgentProfile> _profiles = [];
@@ -340,10 +364,42 @@
 
     protected override async Task OnInitializedAsync()
     {
+        var ver = Assembly.GetEntryAssembly()?.GetName().Version;
+        if (ver is not null) _currentHubVersion = $"v{ver.Major}.{ver.Minor}.{ver.Build}";
+
         _profiles = await AgentStore.ListProfilesAsync();
         _secrets = await Vault.ListMetadataAsync();
         _workspaces = await Workspaces.ListAsync();
         await RefreshEnvironmentsAsync();
+    }
+
+    private async Task CheckHubUpdateAsync()
+    {
+        _isCheckingHubUpdate = true;
+        try
+        {
+            var repo = Environment.GetEnvironmentVariable("OPENDEVHUB_REPO") ?? "Loko3610/open-dev-hub";
+            _hubUpdate = await Updater.CheckForUpdateAsync(_currentHubVersion, repo);
+            Notify(_hubUpdate.UpdateAvailable
+                ? $"Update available: {_hubUpdate.LatestVersion} (currently {_currentHubVersion})."
+                : $"Open Dev Hub is up to date ({_currentHubVersion}).");
+        }
+        catch (Exception ex) { Notify($"Update check failed: {ex.Message}", error: true); }
+        finally { _isCheckingHubUpdate = false; }
+    }
+
+    private async Task ApplyHubUpdateAsync()
+    {
+        _isUpdatingHub = true;
+        try
+        {
+            var res = await SelfUpdateService.TriggerSelfUpdateAsync(ProcessRunner);
+            Notify(res.ExitCode == 0
+                ? "Downloading update & restarting Open Dev Hub… refresh this page in ~10 seconds."
+                : res.StdErr, error: res.ExitCode != 0);
+        }
+        catch (Exception ex) { Notify(ex.Message, error: true); }
+        finally { _isUpdatingHub = false; }
     }
 
     private async Task SaveProfileAsync()
