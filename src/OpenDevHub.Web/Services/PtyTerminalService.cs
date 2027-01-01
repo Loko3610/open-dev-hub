@@ -19,26 +19,72 @@ public sealed partial class PtyTerminalService
         return string.IsNullOrEmpty(cleaned) ? "odh-main" : cleaned[..Math.Min(40, cleaned.Length)];
     }
 
+    private const string PythonPtyBridge = """
+        import base64, fcntl, json, os, pty, select, signal, struct, sys, termios
+        cols, rows = int(sys.argv[1]), int(sys.argv[2])
+        cmd = sys.argv[3:]
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvp(cmd[0], cmd)
+        def set_size(c, r):
+            try:
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', max(2, r), max(10, c), 0, 0))
+                os.kill(pid, signal.SIGWINCH)
+            except OSError:
+                pass
+        set_size(cols, rows)
+        in_fd = sys.stdin.fileno()
+        out_fd = sys.stdout.fileno()
+        buf = b''
+        while True:
+            rlist, _, _ = select.select([fd, in_fd], [], [])
+            if fd in rlist:
+                try:
+                    data = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                os.write(out_fd, data)
+            if in_fd in rlist:
+                chunk = os.read(in_fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b'\n' in buf:
+                    line, buf = buf.split(b'\n', 1)
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                        if 'i' in msg:
+                            os.write(fd, base64.b64decode(msg['i']))
+                        elif 'r' in msg:
+                            set_size(int(msg['r'][0]), int(msg['r'][1]))
+                    except Exception:
+                        pass
+        """;
+
     public async Task HandleWebSocketAsync(
         WebSocket socket,
         string workingDirectory,
         string sessionName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int initialCols = 120,
+        int initialRows = 32)
     {
         var safeSession = SanitizeSessionName(sessionName);
+        var cols = Math.Clamp(initialCols, 20, 400);
+        var rows = Math.Clamp(initialRows, 5, 150);
         var cwd = Directory.Exists(workingDirectory)
             ? workingDirectory
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        // Use tmux when installed so terminal tabs survive browser reloads; fall back to plain bash
         var hasTmux = File.Exists("/usr/bin/tmux") || File.Exists("/bin/tmux");
-        var shellCmd = hasTmux
-            ? $"tmux new-session -A -s {safeSession}"
-            : "/bin/bash -l";
+        var hasPython = File.Exists("/usr/bin/python3") || File.Exists("/bin/python3");
 
         var psi = new ProcessStartInfo
         {
-            FileName = "/usr/bin/script",
             WorkingDirectory = cwd,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -46,12 +92,52 @@ public sealed partial class PtyTerminalService
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        psi.ArgumentList.Add("-q");
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add(shellCmd);
-        psi.ArgumentList.Add("/dev/null");
         psi.Environment["TERM"] = "xterm-256color";
+        psi.Environment["COLORTERM"] = "truecolor";
+
+        if (hasPython)
+        {
+            psi.FileName = File.Exists("/usr/bin/python3") ? "/usr/bin/python3" : "/bin/python3";
+            psi.ArgumentList.Add("-u");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(PythonPtyBridge);
+            psi.ArgumentList.Add(cols.ToString());
+            psi.ArgumentList.Add(rows.ToString());
+            if (hasTmux)
+            {
+                // Persist session via tmux while hiding tmux's green bottom bar so tiled web panes stay clean
+                psi.ArgumentList.Add("tmux");
+                psi.ArgumentList.Add("new-session");
+                psi.ArgumentList.Add("-A");
+                psi.ArgumentList.Add("-s");
+                psi.ArgumentList.Add(safeSession);
+                psi.ArgumentList.Add(";");
+                psi.ArgumentList.Add("set-option");
+                psi.ArgumentList.Add("-g");
+                psi.ArgumentList.Add("status");
+                psi.ArgumentList.Add("off");
+                psi.ArgumentList.Add(";");
+                psi.ArgumentList.Add("set-option");
+                psi.ArgumentList.Add("-g");
+                psi.ArgumentList.Add("mouse");
+                psi.ArgumentList.Add("on");
+            }
+            else
+            {
+                psi.ArgumentList.Add("/bin/bash");
+                psi.ArgumentList.Add("-l");
+            }
+        }
+        else
+        {
+            var shellCmd = hasTmux ? $"tmux new-session -A -s {safeSession}" : "/bin/bash -l";
+            psi.FileName = "/usr/bin/script";
+            psi.ArgumentList.Add("-q");
+            psi.ArgumentList.Add("-f");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(shellCmd);
+            psi.ArgumentList.Add("/dev/null");
+        }
 
         using var proc = new Process { StartInfo = psi };
         proc.Start();
@@ -85,7 +171,32 @@ public sealed partial class PtyTerminalService
                 {
                     var res = await socket.ReceiveAsync(buf, ct);
                     if (res.MessageType == WebSocketMessageType.Close) break;
-                    if (res.Count > 0)
+                    if (res.Count <= 0) continue;
+
+                    if (hasPython)
+                    {
+                        // Binary frames carry resize commands ("cols,rows"); text frames carry raw terminal input
+                        if (res.MessageType == WebSocketMessageType.Binary)
+                        {
+                            var parts = Encoding.UTF8.GetString(buf, 0, res.Count).Split(',');
+                            if (parts.Length == 2 &&
+                                int.TryParse(parts[0], out var newCols) &&
+                                int.TryParse(parts[1], out var newRows))
+                            {
+                                var line = Encoding.UTF8.GetBytes($"{{\"r\":[{Math.Clamp(newCols, 20, 400)},{Math.Clamp(newRows, 5, 150)}]}}\n");
+                                await proc.StandardInput.BaseStream.WriteAsync(line, ct);
+                                await proc.StandardInput.BaseStream.FlushAsync(ct);
+                            }
+                        }
+                        else
+                        {
+                            var b64 = Convert.ToBase64String(buf, 0, res.Count);
+                            var line = Encoding.UTF8.GetBytes($"{{\"i\":\"{b64}\"}}\n");
+                            await proc.StandardInput.BaseStream.WriteAsync(line, ct);
+                            await proc.StandardInput.BaseStream.FlushAsync(ct);
+                        }
+                    }
+                    else if (res.MessageType == WebSocketMessageType.Text)
                     {
                         await proc.StandardInput.BaseStream.WriteAsync(buf.AsMemory(0, res.Count), ct);
                         await proc.StandardInput.BaseStream.FlushAsync(ct);

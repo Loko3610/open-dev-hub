@@ -4,75 +4,391 @@
 @inject IJSRuntime JS
 @inject HubSessionState SessionState
 
-<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
-    <MudPaper Class="pa-2 d-flex align-center gap-2 flex-wrap" Elevation="1">
-        @foreach (var tab in _tabs)
-        {
-            <MudButton Size="Size.Small"
-                       Variant="@(tab == _activeTab ? Variant.Filled : Variant.Outlined)"
-                       Color="@(tab == _activeTab ? Color.Primary : Color.Default)"
-                       OnClick="@(() => SwitchTabAsync(tab))">
-                @tab
-            </MudButton>
-        }
-        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddTabAsync">New Tab</MudButton>
-        <MudSpacer />
-        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">
-            @(SessionState.ActiveWorkspace?.LocalPath ?? "~/workspaces")
-        </MudChip>
-    </MudPaper>
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+    <!-- Left Sidebar: Terminal Tabs + Quick Commands (matches Chat, Git & Settings) -->
+    <aside class="odh-sidebar" style="width:236px;">
+        <button type="button" class="odh-new-btn" @onclick="AddTabAsync">
+            <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
+            <span>New Terminal Tab</span>
+        </button>
 
-    <MudPaper Elevation="1" Class="pa-2" Style="flex:1; min-height:360px; background:#0a0f16; display:flex; flex-direction:column;">
-        <div id="odh-term-output" style="flex:1; width:100%; min-height:340px; overflow:hidden;"></div>
-    </MudPaper>
+        <div style="flex:1; overflow-y:auto; margin-top:12px; display:flex; flex-direction:column; gap:4px;">
+            <div style="padding:2px 6px 4px; font-size:11px; color:#5c6e84; font-weight:600; text-transform:uppercase; letter-spacing:0.06em;">
+                Sessions
+            </div>
+            @foreach (var tab in _tabs)
+            {
+                var count = CountLeaves(tab.Root);
+                <div class="odh-session-row @(tab.Id == _activeTab.Id ? "active" : "")"
+                     @onclick="@(() => SwitchTabAsync(tab))">
+                    <span style="display:inline-flex; align-items:center; gap:7px; overflow:hidden;">
+                        <MudIcon Icon="@Icons.Material.Outlined.Terminal" Size="Size.Small" Style="font-size:15px; flex-shrink:0;" />
+                        <span class="odh-session-title">@tab.Name</span>
+                    </span>
+                    <span style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
+                        <span class="odh-session-age">@(count > 1 ? $"{count}p" : "")</span>
+                        @if (_tabs.Count > 1)
+                        {
+                            <button type="button" title="Close tab"
+                                    style="background:none; border:none; color:#5c6e84; cursor:pointer; font-size:14px; line-height:1; padding:0 2px;"
+                                    @onclick="@(() => CloseTabAsync(tab))"
+                                    @onclick:stopPropagation="true">×</button>
+                        }
+                    </span>
+                </div>
+            }
+        </div>
 
-    <MudPaper Class="pa-2 d-flex align-center gap-2 flex-wrap" Elevation="1">
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\u0003"))">Ctrl+C</MudButton>
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\t"))">Tab</MudButton>
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\u001b"))">Esc</MudButton>
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="ClearAsync">Clear</MudButton>
-        <MudSpacer />
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SendRawAsync("dotnet test\n"))">dotnet test</MudButton>
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SendRawAsync("git status -sb\n"))">git status</MudButton>
-        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Secondary" OnClick="@(() => SendRawAsync("docker compose ps\n"))">docker ps</MudButton>
-    </MudPaper>
-</MudContainer>
+        <!-- Quick Commands -->
+        <div style="border-top:1px solid #202d3f; padding-top:10px; display:flex; flex-direction:column; gap:5px;">
+            <div style="font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:#5c6e84; font-weight:600; padding:0 4px;">
+                Quick Commands
+            </div>
+            <button type="button" class="odh-inline-select" style="text-align:left; font-family:monospace;" @onclick="@(() => SendToFocusedAsync("git status -sb\n"))">git status -sb</button>
+            <button type="button" class="odh-inline-select" style="text-align:left; font-family:monospace;" @onclick="@(() => SendToFocusedAsync("dotnet test\n"))">dotnet test</button>
+            <button type="button" class="odh-inline-select" style="text-align:left; font-family:monospace;" @onclick="@(() => SendToFocusedAsync("docker compose ps\n"))">docker compose ps</button>
+        </div>
+    </aside>
+
+    <!-- Right Recessed Slate-Midnight Canvas: Tiled Split Panes -->
+    <section class="odh-canvas-frame">
+        <!-- Top Toolbar -->
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
+            <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8a9bb0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+                <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:15px; color:#10b981;" />
+                @(SessionState.ActiveWorkspace?.LocalPath ?? "~/workspaces")
+            </span>
+
+            <div style="flex:1;"></div>
+
+            <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; color:#6ee7b7; border-color:rgba(16,185,129,0.35);"
+                    title="Split focused pane side-by-side" @onclick="@(() => SplitFocusedAsync(SplitDirection.Row))">
+                <MudIcon Icon="@Icons.Material.Outlined.ViewColumn" Size="Size.Small" Style="font-size:15px;" />
+                <span>Split Right</span>
+            </button>
+            <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; color:#6ee7b7; border-color:rgba(16,185,129,0.35);"
+                    title="Split focused pane top-and-bottom" @onclick="@(() => SplitFocusedAsync(SplitDirection.Column))">
+                <MudIcon Icon="@Icons.Material.Outlined.ViewStream" Size="Size.Small" Style="font-size:15px;" />
+                <span>Split Down</span>
+            </button>
+
+            <span style="width:1px; height:18px; background:#202d3f; margin:0 2px;"></span>
+
+            <button type="button" class="odh-inline-select" @onclick="@(() => SendToFocusedAsync("\u0003"))">Ctrl+C</button>
+            <button type="button" class="odh-inline-select" @onclick="@(() => SendToFocusedAsync("\t"))">Tab</button>
+            <button type="button" class="odh-inline-select" @onclick="@(() => SendToFocusedAsync("\u001b"))">Esc</button>
+            <button type="button" class="odh-inline-select" @onclick="ClearFocusedAsync">Clear</button>
+        </div>
+
+        <!-- Recursive Hyprland-style Tiled Pane Tree -->
+        <div style="flex:1; min-height:0; padding:8px; display:flex;">
+            @RenderPaneNode(_activeTab.Root)
+        </div>
+    </section>
+</div>
 
 @code {
-    private readonly List<string> _tabs = ["bash-1"];
-    private string _activeTab = "bash-1";
+    private enum SplitDirection { Row, Column }
+
+    private sealed class PaneNode
+    {
+        public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
+        public string? Title { get; set; }
+        public string? SessionName { get; set; }
+        public SplitDirection? Direction { get; set; }
+        public PaneNode? First { get; set; }
+        public PaneNode? Second { get; set; }
+        public bool IsLeaf => First is null && Second is null;
+    }
+
+    private sealed class TerminalTab
+    {
+        public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
+        public required string Name { get; set; }
+        public required PaneNode Root { get; set; }
+        public required string FocusedPaneId { get; set; }
+    }
+
+    private readonly List<TerminalTab> _tabs = [];
+    private TerminalTab _activeTab = null!;
+    private int _paneCounter;
+    private int _tabCounter;
+    private bool _needsMount;
+
+    protected override void OnInitialized()
+    {
+        _activeTab = CreateTab();
+        _tabs.Add(_activeTab);
+        _needsMount = true;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
-            await ConnectCurrentTabAsync();
+        if (firstRender || _needsMount)
+        {
+            _needsMount = false;
+            await MountActiveTabPanesAsync();
+        }
     }
 
-    private async Task SwitchTabAsync(string tab)
+    private RenderFragment RenderPaneNode(PaneNode node) => builder =>
     {
-        _activeTab = tab;
-        await ClearAsync();
-        await ConnectCurrentTabAsync();
+        if (node.IsLeaf)
+        {
+            var isFocused = _activeTab.FocusedPaneId == node.Id;
+            var canClose = CountLeaves(_activeTab.Root) > 1;
+            var elemId = PaneElementId(node.Id);
+
+            builder.OpenElement(0, "div");
+            builder.SetKey(node.Id);
+            builder.AddAttribute(1, "style",
+                $"flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:#080c12; border-radius:9px; overflow:hidden; border:1px solid {(isFocused ? "#10b981" : "#202d3f")};");
+            builder.AddAttribute(2, "onclick", EventCallback.Factory.Create(this, () => FocusPaneAsync(node.Id)));
+
+            // Slim Pane Header
+            builder.OpenElement(3, "div");
+            builder.AddAttribute(4, "style",
+                "display:flex; align-items:center; justify-content:space-between; padding:4px 9px; background:#0e1520; border-bottom:1px solid #202d3f; flex-shrink:0; font-size:11.5px;");
+
+            builder.OpenElement(5, "span");
+            builder.AddAttribute(6, "style", $"color:{(isFocused ? "#6ee7b7" : "#8a9bb0")}; font-weight:600; font-family:monospace;");
+            builder.AddContent(7, node.Title);
+            builder.CloseElement();
+
+            builder.OpenElement(8, "div");
+            builder.AddAttribute(9, "style", "display:flex; align-items:center; gap:4px;");
+
+            // Split Right button
+            builder.OpenElement(10, "button");
+            builder.AddAttribute(11, "type", "button");
+            builder.AddAttribute(12, "title", "Split right");
+            builder.AddAttribute(13, "style", "background:none; border:none; color:#8a9bb0; cursor:pointer; padding:1px 4px; font-size:11px; border-radius:4px;");
+            builder.AddAttribute(14, "onclick", EventCallback.Factory.Create(this, () => SplitPaneAsync(node.Id, SplitDirection.Row)));
+            builder.AddEventStopPropagationAttribute(15, "onclick", true);
+            builder.AddContent(16, "◫");
+            builder.CloseElement();
+
+            // Split Down button
+            builder.OpenElement(17, "button");
+            builder.AddAttribute(18, "type", "button");
+            builder.AddAttribute(19, "title", "Split down");
+            builder.AddAttribute(20, "style", "background:none; border:none; color:#8a9bb0; cursor:pointer; padding:1px 4px; font-size:11px; border-radius:4px;");
+            builder.AddAttribute(21, "onclick", EventCallback.Factory.Create(this, () => SplitPaneAsync(node.Id, SplitDirection.Column)));
+            builder.AddEventStopPropagationAttribute(22, "onclick", true);
+            builder.AddContent(23, "⬓");
+            builder.CloseElement();
+
+            if (canClose)
+            {
+                builder.OpenElement(24, "button");
+                builder.AddAttribute(25, "type", "button");
+                builder.AddAttribute(26, "title", "Close pane");
+                builder.AddAttribute(27, "style", "background:none; border:none; color:#8a9bb0; cursor:pointer; padding:1px 4px; font-size:13px; line-height:1;");
+                builder.AddAttribute(28, "onclick", EventCallback.Factory.Create(this, () => ClosePaneAsync(node.Id)));
+                builder.AddEventStopPropagationAttribute(29, "onclick", true);
+                builder.AddContent(30, "×");
+                builder.CloseElement();
+            }
+
+            builder.CloseElement(); // actions
+            builder.CloseElement(); // header
+
+            // xterm.js container
+            builder.OpenElement(31, "div");
+            builder.AddAttribute(32, "id", elemId);
+            builder.AddAttribute(33, "style", "flex:1; min-height:0; width:100%; padding:4px; overflow:hidden;");
+            builder.CloseElement();
+
+            builder.CloseElement(); // pane
+        }
+        else
+        {
+            var dir = node.Direction == SplitDirection.Column ? "column" : "row";
+            builder.OpenElement(40, "div");
+            builder.SetKey(node.Id);
+            builder.AddAttribute(41, "style", $"flex:1; min-width:0; min-height:0; display:flex; flex-direction:{dir}; gap:8px;");
+            builder.AddContent(42, RenderPaneNode(node.First!));
+            builder.AddContent(43, RenderPaneNode(node.Second!));
+            builder.CloseElement();
+        }
+    };
+
+    private TerminalTab CreateTab()
+    {
+        var leaf = CreateLeafPane();
+        return new TerminalTab
+        {
+            Name = $"Tab {++_tabCounter}",
+            Root = leaf,
+            FocusedPaneId = leaf.Id
+        };
+    }
+
+    private PaneNode CreateLeafPane()
+    {
+        var num = ++_paneCounter;
+        var prefix = SessionState.ActiveWorkspace?.Name ?? "hub";
+        return new PaneNode
+        {
+            Title = $"bash-{num}",
+            SessionName = $"odh-{prefix}-p{num}"
+        };
     }
 
     private async Task AddTabAsync()
     {
-        var next = $"bash-{_tabs.Count + 1}";
-        _tabs.Add(next);
-        await SwitchTabAsync(next);
+        await DisconnectTabPanesAsync(_activeTab);
+        var tab = CreateTab();
+        _tabs.Add(tab);
+        _activeTab = tab;
+        _needsMount = true;
     }
 
-    private Task ConnectCurrentTabAsync()
+    private async Task SwitchTabAsync(TerminalTab tab)
     {
-        var prefix = SessionState.ActiveWorkspace?.Name ?? "hub";
-        return JS.InvokeVoidAsync("openDevHubTerm.connect", "odh-term-output", $"odh-{prefix}-{_activeTab}").AsTask();
+        if (tab.Id == _activeTab.Id) return;
+        await DisconnectTabPanesAsync(_activeTab);
+        _activeTab = tab;
+        _needsMount = true;
     }
 
-    private Task SendRawAsync(string text) =>
-        JS.InvokeVoidAsync("openDevHubTerm.send", text).AsTask();
+    private async Task CloseTabAsync(TerminalTab tab)
+    {
+        if (_tabs.Count <= 1) return;
+        if (tab.Id == _activeTab.Id)
+            await DisconnectTabPanesAsync(tab);
 
-    private Task ClearAsync() =>
-        JS.InvokeVoidAsync("openDevHubTerm.clear", "odh-term-output").AsTask();
+        _tabs.Remove(tab);
+        if (_activeTab.Id == tab.Id)
+        {
+            _activeTab = _tabs[0];
+            _needsMount = true;
+        }
+    }
+
+    private Task SplitFocusedAsync(SplitDirection direction) =>
+        SplitPaneAsync(_activeTab.FocusedPaneId, direction);
+
+    private Task SplitPaneAsync(string targetPaneId, SplitDirection direction)
+    {
+        var target = FindLeaf(_activeTab.Root, targetPaneId);
+        if (target is null) return Task.CompletedTask;
+
+        var existingCopy = new PaneNode
+        {
+            Id = target.Id,
+            Title = target.Title,
+            SessionName = target.SessionName
+        };
+        var newPane = CreateLeafPane();
+
+        var splitNode = new PaneNode
+        {
+            Direction = direction,
+            First = existingCopy,
+            Second = newPane
+        };
+
+        _activeTab.Root = ReplaceNode(_activeTab.Root, targetPaneId, splitNode);
+        _activeTab.FocusedPaneId = newPane.Id;
+        _needsMount = true;
+        return Task.CompletedTask;
+    }
+
+    private async Task ClosePaneAsync(string paneId)
+    {
+        if (CountLeaves(_activeTab.Root) <= 1) return;
+        try { await JS.InvokeVoidAsync("openDevHubTerm.disconnect", PaneElementId(paneId)); } catch { }
+
+        var updated = RemoveLeaf(_activeTab.Root, paneId);
+        if (updated is not null)
+        {
+            _activeTab.Root = updated;
+            if (FindLeaf(_activeTab.Root, _activeTab.FocusedPaneId) is null)
+                _activeTab.FocusedPaneId = EnumerateLeaves(_activeTab.Root).First().Id;
+            _needsMount = true;
+        }
+    }
+
+    private async Task FocusPaneAsync(string paneId)
+    {
+        _activeTab.FocusedPaneId = paneId;
+        try { await JS.InvokeVoidAsync("openDevHubTerm.focus", PaneElementId(paneId)); } catch { }
+    }
+
+    private async Task MountActiveTabPanesAsync()
+    {
+        foreach (var leaf in EnumerateLeaves(_activeTab.Root))
+        {
+            try { await JS.InvokeVoidAsync("openDevHubTerm.connect", PaneElementId(leaf.Id), leaf.SessionName); } catch { }
+        }
+        try
+        {
+            await JS.InvokeVoidAsync("openDevHubTerm.fitAll");
+            await JS.InvokeVoidAsync("openDevHubTerm.focus", PaneElementId(_activeTab.FocusedPaneId));
+        }
+        catch { }
+    }
+
+    private async Task DisconnectTabPanesAsync(TerminalTab tab)
+    {
+        foreach (var leaf in EnumerateLeaves(tab.Root))
+        {
+            try { await JS.InvokeVoidAsync("openDevHubTerm.disconnect", PaneElementId(leaf.Id)); } catch { }
+        }
+    }
+
+    private Task SendToFocusedAsync(string text) =>
+        JS.InvokeVoidAsync("openDevHubTerm.send", text, PaneElementId(_activeTab.FocusedPaneId)).AsTask();
+
+    private Task ClearFocusedAsync() =>
+        JS.InvokeVoidAsync("openDevHubTerm.clear", PaneElementId(_activeTab.FocusedPaneId)).AsTask();
+
+    private static string PaneElementId(string paneId) => $"odh-term-pane-{paneId}";
+
+    private static int CountLeaves(PaneNode node) =>
+        node.IsLeaf ? 1 : CountLeaves(node.First!) + CountLeaves(node.Second!);
+
+    private static IEnumerable<PaneNode> EnumerateLeaves(PaneNode node)
+    {
+        if (node.IsLeaf)
+        {
+            yield return node;
+            yield break;
+        }
+        foreach (var l in EnumerateLeaves(node.First!)) yield return l;
+        foreach (var l in EnumerateLeaves(node.Second!)) yield return l;
+    }
+
+    private static PaneNode? FindLeaf(PaneNode node, string id)
+    {
+        if (node.IsLeaf) return node.Id == id ? node : null;
+        return FindLeaf(node.First!, id) ?? FindLeaf(node.Second!, id);
+    }
+
+    private static PaneNode ReplaceNode(PaneNode current, string targetId, PaneNode replacement)
+    {
+        if (current.IsLeaf)
+            return current.Id == targetId ? replacement : current;
+
+        current.First = ReplaceNode(current.First!, targetId, replacement);
+        current.Second = ReplaceNode(current.Second!, targetId, replacement);
+        return current;
+    }
+
+    private static PaneNode? RemoveLeaf(PaneNode current, string targetId)
+    {
+        if (current.IsLeaf)
+            return current.Id == targetId ? null : current;
+
+        var left = RemoveLeaf(current.First!, targetId);
+        var right = RemoveLeaf(current.Second!, targetId);
+        if (left is null) return right;
+        if (right is null) return left;
+        current.First = left;
+        current.Second = right;
+        return current;
+    }
 
     public async ValueTask DisposeAsync()
     {

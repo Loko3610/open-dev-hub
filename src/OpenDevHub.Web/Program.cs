@@ -139,11 +139,13 @@ app.Map("/ws/terminal", async (HttpContext ctx, PtyTerminalService pty, Workspac
     }
 
     var session = ctx.Request.Query["session"].FirstOrDefault() ?? "odh-main";
+    var cols = int.TryParse(ctx.Request.Query["cols"].FirstOrDefault(), out var c) ? c : 120;
+    var rows = int.TryParse(ctx.Request.Query["rows"].FirstOrDefault(), out var r) ? r : 32;
     var list = await workspaces.ListAsync(ctx.RequestAborted);
     var cwd = list.FirstOrDefault()?.LocalPath ?? workspaces.WorkspacesRoot;
 
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-    await pty.HandleWebSocketAsync(ws, cwd, session, ctx.RequestAborted);
+    await pty.HandleWebSocketAsync(ws, cwd, session, ctx.RequestAborted, cols, rows);
 }).RequireAuthorization();
 
 var uploadsDir = Path.Combine(dataDir, "uploads");
