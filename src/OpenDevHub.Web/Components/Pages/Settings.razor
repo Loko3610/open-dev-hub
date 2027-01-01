@@ -407,22 +407,13 @@
         var ver = Assembly.GetEntryAssembly()?.GetName().Version;
         if (ver is not null) _currentHubVersion = $"v{ver.Major}.{ver.Minor}.{ver.Build}";
 
-        // Seed module lists synchronously so CLI download cards render immediately (0ms)
-        _envStatuses = EnvManager.GetModules()
-            .Select(m => new EnvironmentModuleStatus(m, IsInstalled: false, InstalledVersion: null))
-            .ToList();
-        _aiCliStatuses = _envStatuses.Where(s => s.Module.Category == ModuleCategory.AiTool).ToList();
-
         _profiles = await AgentStore.ListProfilesAsync();
         _secrets = await Vault.ListMetadataAsync();
         _workspaces = await Workspaces.ListAsync();
 
-        // Populate live installed versions asynchronously without blocking initial render
-        _ = Task.Run(async () =>
-        {
-            await RefreshEnvironmentsAsync();
-            await InvokeAsync(StateHasChanged);
-        });
+        // Detect installed AI CLIs directly on the Blazor sync context (~30ms, no network)
+        _aiCliStatuses = await EnvManager.GetStatusesByCategoryAsync(ModuleCategory.AiTool, checkForUpdates: false);
+        _envStatuses = await EnvManager.GetAllStatusesAsync(checkForUpdates: false);
     }
 
     private async Task CheckHubUpdateAsync()
@@ -582,9 +573,10 @@
                 StateHasChanged();
             }
             await RefreshEnvironmentsAsync();
+            StateHasChanged();
         }
         catch (Exception ex) { _installLogs.Add($"ERROR: {ex.Message}"); }
-        finally { _isInstallingEnv = false; }
+        finally { _isInstallingEnv = false; StateHasChanged(); }
     }
 
     private async Task ScanWorkspacesAsync()
