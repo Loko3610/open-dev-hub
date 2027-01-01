@@ -97,6 +97,27 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.DoesNotContain("/", safe);
     }
 
+    [Fact]
+    public async Task WorkspaceFileService_ListsReadsSaves_AndBlocksPathTraversal()
+    {
+        var ws = Path.Combine(_tempDir, "editor-ws");
+        Directory.CreateDirectory(Path.Combine(ws, ".git"));
+        Directory.CreateDirectory(Path.Combine(ws, "src"));
+        await File.WriteAllTextAsync(Path.Combine(ws, "src", "App.cs"), "// v1");
+
+        var svc = new OpenDevHub.Web.Services.WorkspaceFileService();
+        var rootEntries = svc.ListEntries(ws);
+        var src = Assert.Single(rootEntries);
+        Assert.Equal("src", src.Name);
+        Assert.True(src.IsDirectory);
+
+        Assert.Equal("// v1", await svc.ReadTextAsync(ws, "src/App.cs"));
+        await svc.SaveTextAsync(ws, "src/App.cs", "// v2");
+        Assert.Equal("// v2", await svc.ReadTextAsync(ws, "src/App.cs"));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => svc.ReadTextAsync(ws, "../outside.txt"));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
 }

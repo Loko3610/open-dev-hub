@@ -1,0 +1,60 @@
+@page "/desktop"
+@attribute [Authorize]
+@inject EnvironmentManager EnvManager
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
+    <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-3" Style="flex:1; display:flex; flex-direction:column;">
+        <MudTabPanel Text="KasmVNC Desktop (/vnc/)" Icon="@Icons.Material.Filled.DesktopWindows">
+            @if (_kasmInstalled)
+            {
+                <div class="d-flex justify-end mb-2">
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Href="/vnc/" Target="_blank" StartIcon="@Icons.Material.Filled.OpenInNew">
+                        Open Fullscreen
+                    </MudButton>
+                </div>
+                <iframe src="/vnc/" title="KasmVNC Desktop"
+                        style="width:100%; height:72vh; border:1px solid #2e3446; border-radius:8px; background:#0b0d12;"></iframe>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Info">
+                    KasmVNC Desktop is not installed on this VM yet. Install it anytime from
+                    <MudLink Href="/settings">Settings → Environments</MudLink>.
+                </MudAlert>
+            }
+        </MudTabPanel>
+
+        <MudTabPanel Text="Android Emulator (/android/)" Icon="@Icons.Material.Filled.PhoneAndroid">
+            @if (_androidInstalled)
+            {
+                <div class="d-flex justify-end mb-2">
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Href="/android/" Target="_blank" StartIcon="@Icons.Material.Filled.OpenInNew">
+                        Open Fullscreen
+                    </MudButton>
+                </div>
+                <iframe src="/android/" title="Android Emulator (ws-scrcpy)"
+                        style="width:100%; height:72vh; border:1px solid #2e3446; border-radius:8px; background:#0b0d12;"></iframe>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Info">
+                    Android SDK &amp; ws-scrcpy are not installed on this VM yet. Install the optional module from
+                    <MudLink Href="/settings">Settings → Environments</MudLink>.
+                </MudAlert>
+            }
+        </MudTabPanel>
+    </MudTabs>
+</MudContainer>
+
+@code {
+    private bool _kasmInstalled;
+    private bool _androidInstalled;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var kasm = await EnvManager.GetStatusAsync("kasmvnc");
+        var android = await EnvManager.GetStatusAsync("android");
+        _kasmInstalled = kasm.IsInstalled;
+        _androidInstalled = android.IsInstalled;
+    }
+}
