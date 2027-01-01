@@ -1,0 +1,319 @@
+@page "/git"
+@attribute [Authorize]
+@inject HubSessionState SessionState
+@inject GitOperationsService GitOps
+@inject GitHubProviderClient GitHub
+@inject GitLabProviderClient GitLab
+@inject ISecretStore Secrets
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:12px;">
+    @if (SessionState.ActiveWorkspace is null)
+    {
+        <MudAlert Severity="Severity.Info">
+            No active workspace selected. Open <MudLink Href="/settings">Settings → Workspaces</MudLink> to clone or discover a repository.
+        </MudAlert>
+    }
+    else
+    {
+        <!-- Top Toolbar -->
+        <MudPaper Class="pa-3 d-flex align-center flex-wrap gap-2" Elevation="1">
+            <MudText Typo="Typo.subtitle1" Style="font-weight:600;">
+                @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
+            </MudText>
+
+            <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Value="@_status?.Branch" ValueChanged="SwitchBranchAsync" Style="max-width:220px;">
+                @foreach (var b in _branches)
+                {
+                    <MudSelectItem Value="@b">@b</MudSelectItem>
+                }
+            </MudSelect>
+
+            @if (_status is not null && (_status.Ahead > 0 || _status.Behind > 0))
+            {
+                <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
+                    ↑@_status.Ahead ↓@_status.Behind
+                </MudChip>
+            }
+
+            <MudSpacer />
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="RefreshAsync">Refresh</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="PullAsync">Pull</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="PushAsync">Push</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" OnClick="@(() => _showNewPr = !_showNewPr)">
+                + New PR
+            </MudButton>
+        </MudPaper>
+
+        @if (!string.IsNullOrEmpty(_feedback))
+        {
+            <MudAlert Severity="@(_feedbackIsError ? Severity.Error : Severity.Success)" Dense="true">@_feedback</MudAlert>
+        }
+
+        @if (_showNewPr)
+        {
+            <MudPaper Class="pa-3" Outlined="true">
+                <MudText Typo="Typo.subtitle2" Class="mb-2">Create Pull / Merge Request</MudText>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="5"><MudTextField @bind-Value="_prTitle" Label="Title" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_prTargetBranch" Label="Target Branch" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="4" Class="d-flex align-center gap-2">
+                        <MudCheckBox @bind-Value="_prDraft" Label="Draft" />
+                        <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="CreatePrAsync">Create</MudButton>
+                    </MudItem>
+                    <MudItem xs="12"><MudTextField @bind-Value="_prBody" Label="Description" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                </MudGrid>
+            </MudPaper>
+        }
+
+        <!-- Main VS Code Source Control Split -->
+        <div style="flex:1; min-height:0; display:flex; gap:12px;">
+            <!-- Left Pane: Commit Box ABOVE File Lists (VS Code Style) -->
+            <MudPaper Elevation="1" Class="pa-3" Style="width:320px; flex-shrink:0; display:flex; flex-direction:column; gap:10px; overflow-y:auto;">
+                <MudTextField @bind-Value="_commitMessage" Label="Message (Ctrl+Enter to commit)"
+                              Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="CommitAsync"
+                           Disabled="@string.IsNullOrWhiteSpace(_commitMessage)">
+                    Commit
+                </MudButton>
+
+                <MudDivider Class="my-1" />
+
+                <!-- Staged Changes -->
+                <div class="d-flex align-center justify-space-between">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600;">
+                        Staged Changes (@StagedFiles.Count)
+                    </MudText>
+                </div>
+                @foreach (var f in StagedFiles)
+                {
+                    <div class="d-flex align-center justify-space-between pa-2 rounded"
+                         style="cursor:pointer; background:@(_selectedFile == f.Path ? "#232734" : "#12141a");"
+                         @onclick="@(() => SelectFileAsync(f.Path, staged: true))">
+                        <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Path</MudText>
+                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Text">@f.IndexStatus</MudChip>
+                    </div>
+                }
+
+                <!-- Unstaged / Untracked Changes -->
+                <div class="d-flex align-center justify-space-between mt-2">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600;">
+                        Changes (@UnstagedFiles.Count)
+                    </MudText>
+                    @if (UnstagedFiles.Count > 0)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="StageAllAsync">Stage All</MudButton>
+                    }
+                </div>
+                @foreach (var f in UnstagedFiles)
+                {
+                    <div class="d-flex align-center justify-space-between pa-2 rounded"
+                         style="cursor:pointer; background:@(_selectedFile == f.Path ? "#232734" : "#12141a");"
+                         @onclick="@(() => SelectFileAsync(f.Path, staged: false))">
+                        <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Path</MudText>
+                        <div class="d-flex align-center gap-1">
+                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">@f.WorkTreeStatus</MudChip>
+                            <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small"
+                                           OnClick="@(() => StageFileAsync(f.Path))" />
+                        </div>
+                    </div>
+                }
+            </MudPaper>
+
+            <!-- Right Pane: Diff Viewer + Open PRs -->
+            <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:12px;">
+                <MudPaper Elevation="1" Class="pa-3" Style="flex:1; overflow:auto; background:#12141a;">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-2" Style="display:block;">
+                        Diff: @(_selectedFile ?? "All unstaged changes")
+                    </MudText>
+                    <pre style="font-family:monospace; font-size:12px; white-space:pre-wrap; margin:0;">@(string.IsNullOrEmpty(_diffText) ? "(no diff)" : _diffText)</pre>
+                </MudPaper>
+
+                @if (_pullRequests.Count > 0)
+                {
+                    <MudPaper Elevation="1" Class="pa-3">
+                        <MudText Typo="Typo.subtitle2" Class="mb-2">Open Pull / Merge Requests (@_pullRequests.Count)</MudText>
+                        @foreach (var pr in _pullRequests)
+                        {
+                            <div class="d-flex align-center justify-space-between py-1">
+                                <MudLink Href="@pr.WebUrl" Target="_blank">#@pr.Number @pr.Title (@pr.SourceBranch → @pr.TargetBranch)</MudLink>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">@pr.State</MudChip>
+                            </div>
+                        }
+                    </MudPaper>
+                }
+            </div>
+        </div>
+    }
+</MudContainer>
+
+@code {
+    private GitRepoStatus? _status;
+    private IReadOnlyList<string> _branches = [];
+    private IReadOnlyList<PullRequestSummary> _pullRequests = [];
+    private string _commitMessage = "";
+    private string? _selectedFile;
+    private string _diffText = "";
+    private string? _feedback;
+    private bool _feedbackIsError;
+
+    private bool _showNewPr;
+    private string _prTitle = "";
+    private string _prTargetBranch = "main";
+    private string _prBody = "";
+    private bool _prDraft;
+
+    private List<GitFileStatus> StagedFiles =>
+        _status?.Files.Where(f => f.IndexStatus is not "." and not "?" and not " ").ToList() ?? [];
+
+    private List<GitFileStatus> UnstagedFiles =>
+        _status?.Files.Where(f => f.WorkTreeStatus is not "." and not " ").ToList() ?? [];
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || !Directory.Exists(ws.LocalPath)) return;
+
+        try
+        {
+            _status = await GitOps.GetStatusAsync(ws.LocalPath);
+            _branches = await GitOps.ListBranchesAsync(ws.LocalPath);
+            _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged: false, _selectedFile);
+            await LoadPullRequestsAsync(ws);
+        }
+        catch (Exception ex)
+        {
+            SetFeedback(ex.Message, error: true);
+        }
+    }
+
+    private async Task SelectFileAsync(string path, bool staged)
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        _selectedFile = path;
+        _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged, path);
+    }
+
+    private async Task StageFileAsync(string path)
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        await GitOps.StageAsync(ws.LocalPath, [path]);
+        await RefreshAsync();
+    }
+
+    private async Task StageAllAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        await GitOps.StageAsync(ws.LocalPath, ["."]);
+        await RefreshAsync();
+    }
+
+    private async Task CommitAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || string.IsNullOrWhiteSpace(_commitMessage)) return;
+        try
+        {
+            if (StagedFiles.Count == 0 && UnstagedFiles.Count > 0)
+                await GitOps.StageAsync(ws.LocalPath, ["."]);
+            await GitOps.CommitAsync(ws.LocalPath, _commitMessage.Trim());
+            _commitMessage = "";
+            SetFeedback("Committed changes.", error: false);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetFeedback(ex.Message, error: true);
+        }
+    }
+
+    private async Task SwitchBranchAsync(string branch)
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || string.IsNullOrWhiteSpace(branch)) return;
+        await GitOps.CheckoutAsync(ws.LocalPath, branch);
+        await RefreshAsync();
+    }
+
+    private async Task PullAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        var token = await GetProviderTokenAsync(ws.Provider);
+        var res = await GitOps.PullAsync(ws.LocalPath, token);
+        SetFeedback(res.Succeeded ? "Pulled latest changes." : res.StdErr, error: !res.Succeeded);
+        await RefreshAsync();
+    }
+
+    private async Task PushAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        var token = await GetProviderTokenAsync(ws.Provider);
+        var res = await GitOps.PushAsync(ws.LocalPath, _status?.Branch, token);
+        SetFeedback(res.Succeeded ? "Pushed branch to origin." : res.StdErr, error: !res.Succeeded);
+        await RefreshAsync();
+    }
+
+    private async Task CreatePrAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || _status is null || string.IsNullOrWhiteSpace(_prTitle)) return;
+
+        var token = await GetProviderTokenAsync(ws.Provider);
+        if (string.IsNullOrEmpty(token))
+        {
+            SetFeedback("Connect your Git provider in Settings → Credentials first.", error: true);
+            return;
+        }
+
+        try
+        {
+            var req = new CreatePullRequestRequest(ws.Owner, ws.Name, _prTitle.Trim(), _status.Branch, _prTargetBranch.Trim(), _prBody, _prDraft);
+            var created = ws.Provider == GitProviderKind.GitLab
+                ? await GitLab.CreatePullRequestAsync(token, req, ws.ProviderBaseUrl)
+                : await GitHub.CreatePullRequestAsync(token, req, ws.ProviderBaseUrl);
+
+            _showNewPr = false;
+            _prTitle = "";
+            _prBody = "";
+            SetFeedback($"Created PR #{created.Number}: {created.Title}", error: false);
+            await LoadPullRequestsAsync(ws);
+        }
+        catch (Exception ex)
+        {
+            SetFeedback(ex.Message, error: true);
+        }
+    }
+
+    private async Task LoadPullRequestsAsync(WorkspaceRecord ws)
+    {
+        if (ws.Provider == GitProviderKind.Generic) return;
+        var token = await GetProviderTokenAsync(ws.Provider);
+        if (string.IsNullOrEmpty(token)) return;
+
+        _pullRequests = ws.Provider == GitProviderKind.GitLab
+            ? await GitLab.ListPullRequestsAsync(token, ws.Owner, ws.Name, baseUrl: ws.ProviderBaseUrl)
+            : await GitHub.ListPullRequestsAsync(token, ws.Owner, ws.Name, baseUrl: ws.ProviderBaseUrl);
+    }
+
+    private async Task<string?> GetProviderTokenAsync(GitProviderKind kind)
+    {
+        if (!Secrets.IsUnlocked || kind == GitProviderKind.Generic) return null;
+        var key = kind == GitProviderKind.GitLab ? "gitlab" : "github";
+        var all = await Secrets.ListMetadataAsync(SecretCategory.GitProvider);
+        var match = all.FirstOrDefault(s => s.ProviderKey.Equals(key, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : await Secrets.GetSecretAsync(match.Id);
+    }
+
+    private void SetFeedback(string message, bool error)
+    {
+        _feedback = message;
+        _feedbackIsError = error;
+    }
+}

@@ -1,22 +1,29 @@
 @page "/settings"
 @attribute [Authorize]
 @inject AgentStore AgentStore
-@inject OpenAiCompatibleAgentDriver OpenAiDriver
+@inject MasterVaultService Vault
+@inject OAuthDeviceFlowClient DeviceFlow
+@inject EnvironmentManager EnvManager
+@inject WorkspaceRegistry Workspaces
+@inject GitOperationsService GitOps
+@inject HubSessionState SessionState
 
 <MudContainer MaxWidth="MaxWidth.Large" Class="pa-4">
     <MudText Typo="Typo.h5" Class="mb-3" Style="font-weight:700;">Settings</MudText>
 
+    @if (!string.IsNullOrEmpty(_statusMessage))
+    {
+        <MudAlert Severity="@(_statusIsError ? Severity.Error : Severity.Success)" Dense="true" Class="mb-3">@_statusMessage</MudAlert>
+    }
+
     <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
+        <!-- TAB 1: AGENTS -->
         <MudTabPanel Text="Agents" Icon="@Icons.Material.Filled.SmartToy">
             <MudPaper Class="pa-4 mb-4" Outlined="true">
                 <MudText Typo="Typo.subtitle1" Class="mb-3">Add Agent Profile</MudText>
                 <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="4">
-                        <MudTextField @bind-Value="_handle" Label="Handle (e.g. coder)" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    </MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_handle" Label="Handle (e.g. coder)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
                     <MudItem xs="12" sm="4">
                         <MudSelect T="AgentDriverKind" @bind-Value="_driver" Label="Driver" Variant="Variant.Outlined" Margin="Margin.Dense">
                             <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper</MudSelectItem>
@@ -25,7 +32,6 @@
                             <MudSelectItem Value="AgentDriverKind.LocalOllama">Local Ollama</MudSelectItem>
                         </MudSelect>
                     </MudItem>
-
                     @if (_driver == AgentDriverKind.CliWrapper)
                     {
                         <MudItem xs="12" sm="4">
@@ -37,10 +43,7 @@
                             </MudSelect>
                         </MudItem>
                     }
-
-                    <MudItem xs="12" sm="4">
-                        <MudTextField @bind-Value="_modelOrCommand" Label="Model ID or CLI Command" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    </MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_modelOrCommand" Label="Model ID or CLI Command" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
                     <MudItem xs="12" sm="4">
                         <MudSelect T="ToolApprovalPolicy" @bind-Value="_policy" Label="Approval Policy" Variant="Variant.Outlined" Margin="Margin.Dense">
                             <MudSelectItem Value="ToolApprovalPolicy.AskOnWriteAndShell">Ask on Write &amp; Shell</MudSelectItem>
@@ -48,9 +51,7 @@
                             <MudSelectItem Value="ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
                         </MudSelect>
                     </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional, e.g. http://127.0.0.1:11434/v1)" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    </MudItem>
+                    <MudItem xs="12" sm="6"><MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
                     <MudItem xs="12" sm="6" Class="d-flex align-center gap-3">
                         <MudCheckBox @bind-Value="_isCoordinator" Label="Coordinator Agent" />
                         <MudSpacer />
@@ -71,10 +72,7 @@
                             <MudText Typo="Typo.body2" Color="Color.Secondary">Model/Cmd: <code>@p.ModelOrCommand</code></MudText>
                             <div class="d-flex gap-1 mt-2">
                                 <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@p.ApprovalPolicy</MudChip>
-                                @if (p.IsCoordinator)
-                                {
-                                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Coordinator</MudChip>
-                                }
+                                @if (p.IsCoordinator) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Coordinator</MudChip> }
                             </div>
                         </MudPaper>
                     </MudItem>
@@ -82,54 +80,277 @@
             </MudGrid>
         </MudTabPanel>
 
+        <!-- TAB 2: CREDENTIALS & VAULT -->
         <MudTabPanel Text="Credentials & Vault" Icon="@Icons.Material.Filled.VpnKey">
-            <MudText Typo="Typo.body2" Color="Color.Secondary">GitHub/GitLab Device Flow, API Keys, and Master Password settings (Area 2).</MudText>
+            <MudGrid Spacing="3">
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-4" Outlined="true">
+                        <MudText Typo="Typo.subtitle1" Class="mb-2">Git OAuth Device Flow</MudText>
+                        <MudSelect T="DeviceFlowProvider" @bind-Value="_dfProvider" Label="Provider" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2">
+                            <MudSelectItem Value="DeviceFlowProvider.GitHub">GitHub</MudSelectItem>
+                            <MudSelectItem Value="DeviceFlowProvider.GitLab">GitLab (Cloud or Self-Hosted)</MudSelectItem>
+                        </MudSelect>
+                        <MudTextField @bind-Value="_dfClientId" Label="OAuth App Client ID" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        @if (_dfProvider == DeviceFlowProvider.GitLab)
+                        {
+                            <MudTextField @bind-Value="_dfBaseUrl" Label="GitLab Base URL" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        }
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="StartDeviceFlowAsync">Start Device Flow</MudButton>
+
+                        @if (_activeDeviceFlow is not null)
+                        {
+                            <MudAlert Severity="Severity.Info" Class="mt-3">
+                                <div>Open <MudLink Href="@_activeDeviceFlow.VerificationUri" Target="_blank">@_activeDeviceFlow.VerificationUri</MudLink> and enter:</div>
+                                <MudText Typo="Typo.h5" Style="font-family:monospace; letter-spacing:0.12em;" Class="my-2">@_activeDeviceFlow.UserCode</MudText>
+                                <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="PollDeviceFlowAsync">Complete Authorization</MudButton>
+                            </MudAlert>
+                        }
+                    </MudPaper>
+                </MudItem>
+
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-4" Outlined="true">
+                        <MudText Typo="Typo.subtitle1" Class="mb-2">Add Encrypted AI API Key</MudText>
+                        <MudTextField @bind-Value="_secretProvider" Label="Provider Key (e.g. anthropic, openai, gemini)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        <MudTextField @bind-Value="_secretLabel" Label="Label" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        <MudTextField @bind-Value="_secretValue" Label="API Key (write-only)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="SaveApiKeyAsync">Save to Vault</MudButton>
+
+                        <MudDivider Class="my-3" />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stored Vault Secrets (AES-256-GCM)</MudText>
+                        @foreach (var s in _secrets)
+                        {
+                            <div class="d-flex align-center justify-space-between py-1">
+                                <span><strong>@s.Label</strong> (@s.ProviderKey) · <code>@s.MaskedHint</code></span>
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteSecretAsync(s.Id))" />
+                            </div>
+                        }
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
         </MudTabPanel>
 
+        <!-- TAB 3: ENVIRONMENTS / TOOLCHAINS -->
         <MudTabPanel Text="Environments" Icon="@Icons.Material.Filled.Build">
-            <MudText Typo="Typo.body2" Color="Color.Secondary">On-demand toolchains (.NET, Node, Python, KasmVNC, Android, Ollama, Caddy) (Area 2).</MudText>
+            <div class="d-flex justify-end mb-3">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="RefreshEnvironmentsAsync">Refresh Status</MudButton>
+            </div>
+            <MudGrid Spacing="2">
+                @foreach (var status in _envStatuses)
+                {
+                    <MudItem xs="12" md="6">
+                        <MudPaper Class="pa-3" Outlined="true">
+                            <div class="d-flex align-center justify-space-between mb-1">
+                                <MudText Typo="Typo.subtitle1"><strong>@status.Module.Name</strong></MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(status.IsInstalled ? Color.Success : Color.Default)">
+                                    @(status.IsInstalled ? status.InstalledVersion : "Not Installed")
+                                </MudChip>
+                            </div>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@status.Module.Description</MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_isInstallingEnv"
+                                       OnClick="@(() => InstallModuleAsync(status.Module))">
+                                @(status.IsInstalled ? "Reinstall / Update" : "Install")
+                            </MudButton>
+                        </MudPaper>
+                    </MudItem>
+                }
+            </MudGrid>
+
+            @if (_installLogs.Count > 0)
+            {
+                <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#0b0d12; font-family:monospace; font-size:12px; max-height:240px; overflow:auto;">
+                    @foreach (var line in _installLogs)
+                    {
+                        <div>@line</div>
+                    }
+                </MudPaper>
+            }
         </MudTabPanel>
 
+        <!-- TAB 4: WORKSPACES -->
         <MudTabPanel Text="Workspaces" Icon="@Icons.Material.Filled.FolderCopy">
-            <MudText Typo="Typo.body2" Color="Color.Secondary">Clone repositories, discover local repos, and link companion repos (Area 2).</MudText>
+            <MudPaper Class="pa-4 mb-4" Outlined="true">
+                <div class="d-flex align-center justify-space-between mb-2">
+                    <MudText Typo="Typo.subtitle1">Clone Repository into ~/workspaces/&lt;owner&gt;/&lt;repo&gt;</MudText>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="ScanWorkspacesAsync">Scan ~/workspaces</MudButton>
+                </div>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneOwner" Label="Owner / Org" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneRepo" Label="Repo Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_cloneUrl" Label="Git Clone URL" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                    <MudItem xs="12" sm="2" Class="d-flex align-center">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="CloneRepoAsync">Clone</MudButton>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            <MudGrid Spacing="2">
+                @foreach (var ws in _workspaces)
+                {
+                    <MudItem xs="12" md="6">
+                        <MudPaper Class="pa-3" Outlined="true">
+                            <div class="d-flex align-center justify-space-between">
+                                <MudText Typo="Typo.subtitle1"><strong>@ws.Owner / @ws.Name</strong></MudText>
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => SessionState.SetActiveWorkspace(ws))">Set Active</MudButton>
+                            </div>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@ws.LocalPath</MudText>
+                            @if (ws.CompanionWorkspaceIds.Count > 0)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Info" Style="display:block;">
+                                    Companions: @string.Join(", ", ws.CompanionWorkspaceIds)
+                                </MudText>
+                            }
+                        </MudPaper>
+                    </MudItem>
+                }
+            </MudGrid>
         </MudTabPanel>
     </MudTabs>
 </MudContainer>
 
 @code {
+    private string? _statusMessage;
+    private bool _statusIsError;
+
+    // Agents
     private IReadOnlyList<AgentProfile> _profiles = [];
-    private string _handle = "";
-    private string _name = "";
+    private string _handle = "", _name = "", _cliPresetId = "claude", _modelOrCommand = "claude", _endpointUrl = "";
     private AgentDriverKind _driver = AgentDriverKind.CliWrapper;
-    private string _cliPresetId = "claude";
-    private string _modelOrCommand = "claude";
-    private string _endpointUrl = "";
     private ToolApprovalPolicy _policy = ToolApprovalPolicy.AskOnWriteAndShell;
     private bool _isCoordinator;
+
+    // Credentials
+    private IReadOnlyList<SecretMetadata> _secrets = [];
+    private DeviceFlowProvider _dfProvider = DeviceFlowProvider.GitHub;
+    private string _dfClientId = "", _dfBaseUrl = "https://gitlab.com";
+    private DeviceFlowStartResult? _activeDeviceFlow;
+    private string _secretProvider = "anthropic", _secretLabel = "", _secretValue = "";
+
+    // Environments
+    private IReadOnlyList<EnvironmentModuleStatus> _envStatuses = [];
+    private readonly List<string> _installLogs = [];
+    private bool _isInstallingEnv;
+
+    // Workspaces
+    private IReadOnlyList<WorkspaceRecord> _workspaces = [];
+    private string _cloneOwner = "", _cloneRepo = "", _cloneUrl = "";
 
     protected override async Task OnInitializedAsync()
     {
         _profiles = await AgentStore.ListProfilesAsync();
+        _secrets = await Vault.ListMetadataAsync();
+        _workspaces = await Workspaces.ListAsync();
+        await RefreshEnvironmentsAsync();
     }
 
     private async Task SaveProfileAsync()
     {
         if (string.IsNullOrWhiteSpace(_handle)) return;
-
-        var profile = new AgentProfile(
-            Id: Guid.NewGuid().ToString("N"),
-            Handle: _handle.Trim().TrimStart('@').ToLowerInvariant(),
-            Name: string.IsNullOrWhiteSpace(_name) ? _handle.Trim() : _name.Trim(),
-            DriverKind: _driver,
-            ModelOrCommand: _modelOrCommand.Trim(),
+        await AgentStore.SaveProfileAsync(new AgentProfile(
+            Guid.NewGuid().ToString("N"),
+            _handle.Trim().TrimStart('@').ToLowerInvariant(),
+            string.IsNullOrWhiteSpace(_name) ? _handle.Trim() : _name.Trim(),
+            _driver, _modelOrCommand.Trim(),
             EndpointUrl: string.IsNullOrWhiteSpace(_endpointUrl) ? null : _endpointUrl.Trim(),
             CliPresetId: _driver == AgentDriverKind.CliWrapper ? _cliPresetId : null,
-            ApprovalPolicy: _policy,
-            IsCoordinator: _isCoordinator);
-
-        await AgentStore.SaveProfileAsync(profile);
+            ApprovalPolicy: _policy, IsCoordinator: _isCoordinator));
         _profiles = await AgentStore.ListProfilesAsync();
-        _handle = "";
-        _name = "";
+        _handle = _name = "";
+        Notify("Saved agent profile.");
     }
+
+    private async Task StartDeviceFlowAsync()
+    {
+        try
+        {
+            var baseUrl = _dfProvider == DeviceFlowProvider.GitLab ? _dfBaseUrl : null;
+            _activeDeviceFlow = await DeviceFlow.StartAsync(_dfProvider, _dfClientId, instanceBaseUrl: baseUrl);
+        }
+        catch (Exception ex) { Notify(ex.Message, error: true); }
+    }
+
+    private async Task PollDeviceFlowAsync()
+    {
+        if (_activeDeviceFlow is null) return;
+        try
+        {
+            var baseUrl = _dfProvider == DeviceFlowProvider.GitLab ? _dfBaseUrl : null;
+            var poll = await DeviceFlow.PollOnceAsync(_dfProvider, _dfClientId, _activeDeviceFlow.DeviceCode, baseUrl);
+            if (poll.Status == DeviceFlowPollStatus.Authorized && !string.IsNullOrEmpty(poll.AccessToken))
+            {
+                var key = _dfProvider == DeviceFlowProvider.GitLab ? "gitlab" : "github";
+                await Vault.SetSecretAsync(SecretCategory.GitProvider, key, $"{_dfProvider} OAuth", poll.AccessToken);
+                _secrets = await Vault.ListMetadataAsync();
+                _activeDeviceFlow = null;
+                Notify($"Connected {_dfProvider} and encrypted token in Vault.");
+            }
+            else
+            {
+                Notify($"Status: {poll.Status} — {poll.ErrorDescription}", error: poll.Status is DeviceFlowPollStatus.Error or DeviceFlowPollStatus.Denied);
+            }
+        }
+        catch (Exception ex) { Notify(ex.Message, error: true); }
+    }
+
+    private async Task SaveApiKeyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_secretValue)) return;
+        await Vault.SetSecretAsync(SecretCategory.AiProvider, _secretProvider, string.IsNullOrWhiteSpace(_secretLabel) ? _secretProvider : _secretLabel, _secretValue);
+        _secrets = await Vault.ListMetadataAsync();
+        _secretValue = _secretLabel = "";
+        Notify("API key encrypted and stored in Vault.");
+    }
+
+    private async Task DeleteSecretAsync(string id)
+    {
+        await Vault.DeleteSecretAsync(id);
+        _secrets = await Vault.ListMetadataAsync();
+    }
+
+    private async Task RefreshEnvironmentsAsync() => _envStatuses = await EnvManager.GetAllStatusesAsync();
+
+    private async Task InstallModuleAsync(EnvironmentModuleDefinition mod)
+    {
+        _isInstallingEnv = true;
+        _installLogs.Clear();
+        try
+        {
+            await foreach (var evt in EnvManager.InstallAsync(mod.Id, mod.DefaultVersion))
+            {
+                _installLogs.Add(evt.Line);
+                StateHasChanged();
+            }
+            await RefreshEnvironmentsAsync();
+        }
+        catch (Exception ex) { _installLogs.Add($"ERROR: {ex.Message}"); }
+        finally { _isInstallingEnv = false; }
+    }
+
+    private async Task ScanWorkspacesAsync()
+    {
+        var count = await Workspaces.DiscoverLocalReposAsync(GitOps);
+        _workspaces = await Workspaces.ListAsync();
+        Notify($"Discovered {count} local git repo(s) in ~/workspaces.");
+    }
+
+    private async Task CloneRepoAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_cloneOwner) || string.IsNullOrWhiteSpace(_cloneRepo) || string.IsNullOrWhiteSpace(_cloneUrl)) return;
+        try
+        {
+            var dest = Workspaces.ResolveRepoPath(_cloneOwner.Trim(), _cloneRepo.Trim());
+            var res = await GitOps.CloneAsync(_cloneUrl.Trim(), dest);
+            if (!res.Succeeded) { Notify(res.StdErr, error: true); return; }
+            var provider = _cloneUrl.Contains("github", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitHub
+                : _cloneUrl.Contains("gitlab", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitLab
+                : GitProviderKind.Generic;
+            var ws = await Workspaces.RegisterAsync(_cloneOwner.Trim(), _cloneRepo.Trim(), dest, provider, _cloneUrl.Trim());
+            _workspaces = await Workspaces.ListAsync();
+            SessionState.SetActiveWorkspace(ws);
+            Notify($"Cloned {ws.Owner}/{ws.Name}.");
+        }
+        catch (Exception ex) { Notify(ex.Message, error: true); }
+    }
+
+    private void Notify(string msg, bool error = false) { _statusMessage = msg; _statusIsError = error; }
 }
