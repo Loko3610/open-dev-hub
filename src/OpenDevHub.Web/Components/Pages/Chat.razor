@@ -157,16 +157,31 @@
         }
         else
         {
+            @if (!string.IsNullOrEmpty(_focusedAgentHandle))
+            {
+                <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 18px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
+                    <span style="font-size:12.5px; color:#eef3f8; font-weight:600;">
+                        Viewing agent: <span style="color:#6ee7b7;">@@@_focusedAgentHandle</span>
+                    </span>
+                    <button type="button" class="odh-inline-select" style="color:#6ee7b7;" @onclick="@(() => _focusedAgentHandle = null)">
+                        ← Back to Main Chat
+                    </button>
+                </div>
+            }
+
             <!-- Clean Conversation Thread -->
             <div style="flex:1; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
                 <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
-                    @foreach (var item in _timeline)
+                    @foreach (var item in VisibleTimeline)
                     {
                         @if (item.Kind == AgentEventKind.AgentHandoff)
                         {
-                            <div style="align-self:stretch; font-size:12.5px; line-height:1.55; color:#6ee7b7; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.32); padding:9px 13px; border-radius:10px;">
-                                <div style="font-size:11.5px; font-weight:600; color:#10b981; margin-bottom:3px;">
-                                    ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle
+                            <div style="align-self:stretch; font-size:12.5px; line-height:1.55; color:#6ee7b7; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.32); padding:9px 13px; border-radius:10px; cursor:pointer;"
+                                 title="Click to view @@@item.TargetAgentHandle's work"
+                                 @onclick="@(() => FocusAgent(item.TargetAgentHandle))">
+                                <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; font-weight:600; color:#10b981; margin-bottom:3px;">
+                                    <span>↪ @@@item.AgentHandle → @@@item.TargetAgentHandle</span>
+                                    <span style="font-weight:400; color:#6ee7b7;">View @@@item.TargetAgentHandle →</span>
                                 </div>
                                 <div style="color:#d6e2f0; white-space:pre-wrap; overflow-wrap:anywhere;">@item.Text</div>
                             </div>
@@ -200,10 +215,14 @@
                         }
                         else if (item.Kind == AgentEventKind.ThinkingDelta)
                         {
-                            <div style="align-self:flex-start; color:#8a9bb0; font-size:12.5px; line-height:1.5; max-width:100%; border-left:2px solid #202d3f; padding-left:10px;">
-                                <div style="font-size:11px; color:#5c6e84; margin-bottom:2px;">@@@item.AgentHandle · status</div>
-                                <div style="white-space:pre-wrap;">@item.Text?.Trim()</div>
-                            </div>
+                            var trimmedStatus = item.Text?.Trim() ?? "";
+                            var lineCount = trimmedStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+                            <details style="align-self:stretch; border:1px solid #202d3f; border-radius:8px; background:#0a0f16; padding:6px 10px; font-size:12px; color:#8a9bb0;">
+                                <summary style="cursor:pointer; user-select:none; color:#8a9bb0; font-size:11.5px;">
+                                    @@@item.AgentHandle · activity (@lineCount @(lineCount == 1 ? "line" : "lines"))
+                                </summary>
+                                <pre style="margin:6px 0 2px; max-height:240px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.45; color:#8a9bb0; white-space:pre-wrap; overflow-wrap:anywhere;">@trimmedStatus</pre>
+                            </details>
                         }
                         else if (item.Kind == AgentEventKind.Error)
                         {
@@ -421,9 +440,16 @@
     @if (_showActivityPanel)
     {
         <aside class="odh-right-panel">
-            <div style="padding:11px 14px; border-bottom:1px solid #1e1e24; display:flex; align-items:center; justify-content:space-between;">
+            <div style="padding:11px 14px; border-bottom:1px solid #1e1e24; display:flex; align-items:center; justify-content:space-between; gap:6px;">
                 <span style="font-size:12.5px; font-weight:600; color:#e6e6ec;">Running Agents</span>
-                <span style="font-size:11px; color:@(_isRunning ? "#2dd4bf" : "#5e5e69");">● @(_isRunning ? "Active" : "Idle")</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    @if (!string.IsNullOrEmpty(_focusedAgentHandle))
+                    {
+                        <button type="button" style="background:none; border:none; color:#6ee7b7; cursor:pointer; font-size:11px; padding:0;"
+                                @onclick="@(() => _focusedAgentHandle = null)">Main</button>
+                    }
+                    <span style="font-size:11px; color:@(_isRunning ? "#2dd4bf" : "#5e5e69");">● @(_isRunning ? "Active" : "Idle")</span>
+                </div>
             </div>
 
             <div style="flex:1; overflow-y:auto; padding:10px; display:flex; flex-direction:column; gap:8px;">
@@ -437,7 +463,11 @@
                 {
                     @foreach (var agent in _activity.RootAgents)
                     {
-                        <div class="odh-agent-card">
+                        var agentFocused = string.Equals(_focusedAgentHandle, agent.Handle, StringComparison.OrdinalIgnoreCase);
+                        <div class="odh-agent-card"
+                             style="cursor:pointer; @(agentFocused ? "border-color:#10b981; background:#192332;" : "")"
+                             title="Click to inspect @@@agent.Handle"
+                             @onclick="@(() => ToggleFocusAgent(agent.Handle))">
                             <div style="display:flex; align-items:center; justify-content:space-between;">
                                 <strong style="font-size:12.5px;">@@@agent.Handle</strong>
                                 <span style="font-size:10.5px; color:@StateHex(agent.State);">● @agent.State</span>
@@ -450,7 +480,11 @@
                                 <div style="margin-top:4px; padding-left:9px; border-left:2px solid #2dd4bf; display:flex; flex-direction:column; gap:6px;">
                                     @foreach (var sub in agent.Subagents)
                                     {
-                                        <div>
+                                        var subFocused = string.Equals(_focusedAgentHandle, sub.Handle, StringComparison.OrdinalIgnoreCase);
+                                        <div style="padding:4px 6px; border-radius:6px; cursor:pointer; @(subFocused ? "background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.45);" : "")"
+                                             title="Click to view @@@sub.Handle's work"
+                                             @onclick="@(() => ToggleFocusAgent(sub.Handle))"
+                                             @onclick:stopPropagation="true">
                                             <div style="display:flex; justify-content:space-between; font-size:11.5px;">
                                                 <span style="color:#2dd4bf; font-weight:600;">↳ @@@sub.Handle</span>
                                                 <span style="font-size:10.5px; color:@StateHex(sub.State);">@sub.State</span>
@@ -481,6 +515,7 @@
 
     private bool _showSessionsPanel = true;
     private bool _showActivityPanel = true;
+    private string? _focusedAgentHandle;
     private string _selectedAgentHandle = "";
     private string _selectedModel = "";
     private string _selectedReasoning = "Medium";
@@ -509,6 +544,27 @@
         CurrentTargetProfile is { } p
             ? ProviderModelCatalog.GetCapabilities(p.DriverKind, p.CliPresetId)
             : ProviderModelCatalog.GetCapabilities(AgentDriverKind.OpenAiCompatible);
+
+    private IEnumerable<AgentEvent> VisibleTimeline =>
+        string.IsNullOrEmpty(_focusedAgentHandle)
+            ? _timeline.Where(e => string.IsNullOrEmpty(e.ParentAgentHandle))
+            : _timeline.Where(e =>
+                e.AgentHandle.Equals(_focusedAgentHandle, StringComparison.OrdinalIgnoreCase) ||
+                (e.Kind == AgentEventKind.AgentHandoff &&
+                 string.Equals(e.TargetAgentHandle, _focusedAgentHandle, StringComparison.OrdinalIgnoreCase)));
+
+    private void FocusAgent(string? handle)
+    {
+        if (!string.IsNullOrWhiteSpace(handle))
+            _focusedAgentHandle = handle;
+    }
+
+    private void ToggleFocusAgent(string handle)
+    {
+        _focusedAgentHandle = string.Equals(_focusedAgentHandle, handle, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : handle;
+    }
 
     private string PermissionSelectValue => _permissionOverride switch
     {
@@ -631,6 +687,7 @@
     {
         _session = session;
         _activeWorkspace = ws;
+        _focusedAgentHandle = null;
         if (ws is not null) SessionState.SetActiveWorkspace(ws);
         _activity.ResetForNewTurn();
 
