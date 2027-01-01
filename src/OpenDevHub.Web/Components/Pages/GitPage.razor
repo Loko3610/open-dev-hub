@@ -1,158 +1,264 @@
 @page "/git"
 @attribute [Authorize]
 @inject HubSessionState SessionState
+@inject WorkspaceRegistry Workspaces
 @inject GitOperationsService GitOps
 @inject GitHubProviderClient GitHub
 @inject GitLabProviderClient GitLab
 @inject ISecretStore Secrets
 
-<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:12px;">
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
     @if (SessionState.ActiveWorkspace is null)
     {
-        <MudAlert Severity="Severity.Info">
-            No active workspace selected. Open <MudLink Href="/settings">Settings → Workspaces</MudLink> to clone or discover a repository.
-        </MudAlert>
+        <section class="odh-canvas-frame" style="margin:6px 8px 8px; align-items:center; justify-content:center; padding:24px;">
+            <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.1em; color:#10b981; font-weight:600; margin-bottom:8px;">
+                Git &amp; Pull Requests
+            </div>
+            <h2 style="font-size:20px; font-weight:600; color:#eef3f8; margin:0 0 8px;">No active workspace selected</h2>
+            <p style="font-size:13px; color:#8a9bb0; margin:0 0 18px;">
+                Clone or discover a repository in Settings to inspect diffs, commit changes, and open PRs.
+            </p>
+            <a href="/settings" class="odh-send-pill" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:15px;" />
+                <span>Open Settings → Workspaces</span>
+            </a>
+        </section>
     }
     else
     {
-        <!-- Top Toolbar -->
-        <MudPaper Class="pa-3 d-flex align-center flex-wrap gap-2" Elevation="1">
-            <MudText Typo="Typo.subtitle1" Style="font-weight:600;">
-                @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
-            </MudText>
-
-            <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense"
-                       Value="@_status?.Branch" ValueChanged="SwitchBranchAsync" Style="max-width:220px;">
-                @foreach (var b in _branches)
+        <!-- Left Sidebar: Commit Box + Staged & Unstaged Files (matches Chat & Settings sidebar) -->
+        <aside class="odh-sidebar" style="width:300px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:2px 4px 8px;">
+                <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
+                    Source Control
+                </span>
+                @if (_workspaces.Count > 1)
                 {
-                    <MudSelectItem Value="@b">@b</MudSelectItem>
-                }
-            </MudSelect>
-
-            @if (_status is not null && (_status.Ahead > 0 || _status.Behind > 0))
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
-                    ↑@_status.Ahead ↓@_status.Behind
-                </MudChip>
-            }
-
-            <MudSpacer />
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="RefreshAsync">Refresh</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="PullAsync">Pull</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="PushAsync">Push</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" OnClick="@(() => _showNewPr = !_showNewPr)">
-                + New PR
-            </MudButton>
-        </MudPaper>
-
-        @if (!string.IsNullOrEmpty(_feedback))
-        {
-            <MudAlert Severity="@(_feedbackIsError ? Severity.Error : Severity.Success)" Dense="true">@_feedback</MudAlert>
-        }
-
-        @if (_showNewPr)
-        {
-            <MudPaper Class="pa-3" Outlined="true">
-                <MudText Typo="Typo.subtitle2" Class="mb-2">Create Pull / Merge Request</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="5"><MudTextField @bind-Value="_prTitle" Label="Title" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_prTargetBranch" Label="Target Branch" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="4" Class="d-flex align-center gap-2">
-                        <MudCheckBox @bind-Value="_prDraft" Label="Draft" />
-                        <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="CreatePrAsync">Create</MudButton>
-                    </MudItem>
-                    <MudItem xs="12"><MudTextField @bind-Value="_prBody" Label="Description" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                </MudGrid>
-            </MudPaper>
-        }
-
-        <!-- Main VS Code Source Control Split -->
-        <div style="flex:1; min-height:0; display:flex; gap:12px;">
-            <!-- Left Pane: Commit Box ABOVE File Lists (VS Code Style) -->
-            <MudPaper Elevation="1" Class="pa-3" Style="width:320px; flex-shrink:0; display:flex; flex-direction:column; gap:10px; overflow-y:auto;">
-                <MudTextField @bind-Value="_commitMessage" Label="Message (Ctrl+Enter to commit)"
-                              Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" />
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="CommitAsync"
-                           Disabled="@string.IsNullOrWhiteSpace(_commitMessage)">
-                    Commit
-                </MudButton>
-
-                <MudDivider Class="my-1" />
-
-                <!-- Staged Changes -->
-                <div class="d-flex align-center justify-space-between">
-                    <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600;">
-                        Staged Changes (@StagedFiles.Count)
-                    </MudText>
-                </div>
-                @foreach (var f in StagedFiles)
-                {
-                    <div class="d-flex align-center justify-space-between pa-2 rounded"
-                         style="cursor:pointer; background:@(_selectedFile == f.Path ? "#232734" : "#12141a");"
-                         @onclick="@(() => SelectFileAsync(f.Path, staged: true))">
-                        <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Path</MudText>
-                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Text">@f.IndexStatus</MudChip>
-                    </div>
-                }
-
-                <!-- Unstaged / Untracked Changes -->
-                <div class="d-flex align-center justify-space-between mt-2">
-                    <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600;">
-                        Changes (@UnstagedFiles.Count)
-                    </MudText>
-                    @if (UnstagedFiles.Count > 0)
-                    {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="StageAllAsync">Stage All</MudButton>
-                    }
-                </div>
-                @foreach (var f in UnstagedFiles)
-                {
-                    <div class="d-flex align-center justify-space-between pa-2 rounded"
-                         style="cursor:pointer; background:@(_selectedFile == f.Path ? "#232734" : "#12141a");"
-                         @onclick="@(() => SelectFileAsync(f.Path, staged: false))">
-                        <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Path</MudText>
-                        <div class="d-flex align-center gap-1">
-                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">@f.WorkTreeStatus</MudChip>
-                            <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small"
-                                           OnClick="@(() => StageFileAsync(f.Path))" />
-                        </div>
-                    </div>
-                }
-            </MudPaper>
-
-            <!-- Right Pane: Diff Viewer + Open PRs -->
-            <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:12px;">
-                <MudPaper Elevation="1" Class="pa-3" Style="flex:1; overflow:auto; background:#12141a;">
-                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-2" Style="display:block;">
-                        Diff: @(_selectedFile ?? "All unstaged changes")
-                    </MudText>
-                    <pre style="font-family:monospace; font-size:12px; white-space:pre-wrap; margin:0;">@(string.IsNullOrEmpty(_diffText) ? "(no diff)" : _diffText)</pre>
-                </MudPaper>
-
-                @if (_pullRequests.Count > 0)
-                {
-                    <MudPaper Elevation="1" Class="pa-3">
-                        <MudText Typo="Typo.subtitle2" Class="mb-2">Open Pull / Merge Requests (@_pullRequests.Count)</MudText>
-                        @foreach (var pr in _pullRequests)
+                    <select class="odh-inline-select" style="max-width:155px;" value="@SessionState.ActiveWorkspace.Id" @onchange="OnWorkspaceChanged" title="Switch Workspace">
+                        @foreach (var w in _workspaces)
                         {
-                            <div class="d-flex align-center justify-space-between py-1">
-                                <MudLink Href="@pr.WebUrl" Target="_blank">#@pr.Number @pr.Title (@pr.SourceBranch → @pr.TargetBranch)</MudLink>
-                                <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">@pr.State</MudChip>
-                            </div>
+                            <option value="@w.Id">@w.Name</option>
                         }
-                    </MudPaper>
+                    </select>
                 }
             </div>
-        </div>
+
+            <!-- Commit Box (VS Code Style, Slate-Midnight Composer Surface) -->
+            <div class="odh-composer-inner" style="padding:8px 10px; gap:8px;">
+                <textarea class="odh-prompt-textarea" rows="2" @bind="_commitMessage" @bind:event="oninput"
+                          placeholder="Commit message…" style="font-size:13px; min-height:42px;"></textarea>
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span style="font-size:11px; color:#5c6e84;">
+                        @(StagedFiles.Count > 0 ? $"{StagedFiles.Count} staged" : $"{UnstagedFiles.Count} changed")
+                    </span>
+                    <button type="button" class="odh-send-pill" style="padding:4px 12px; font-size:12px;"
+                            disabled="@string.IsNullOrWhiteSpace(_commitMessage)" @onclick="CommitAsync">
+                        Commit
+                    </button>
+                </div>
+            </div>
+
+            <div style="flex:1; overflow-y:auto; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
+                <!-- Staged Changes -->
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 6px 4px; font-size:11px; color:#5c6e84; font-weight:600; text-transform:uppercase; letter-spacing:0.05em;">
+                        <span>Staged (@StagedFiles.Count)</span>
+                    </div>
+                    @if (StagedFiles.Count == 0)
+                    {
+                        <div style="font-size:11.5px; color:#5c6e84; padding:4px 8px;">No staged files</div>
+                    }
+                    else
+                    {
+                        @foreach (var f in StagedFiles)
+                        {
+                            <div class="odh-session-row @(_selectedFile == f.Path && _selectedStaged ? "active" : "")"
+                                 @onclick="@(() => SelectFileAsync(f.Path, staged: true))">
+                                <span class="odh-session-title" title="@f.Path">@f.Path</span>
+                                <span style="font-family:monospace; font-size:11px; font-weight:600; color:#6ee7b7; flex-shrink:0;">@f.IndexStatus</span>
+                            </div>
+                        }
+                    }
+                </div>
+
+                <!-- Unstaged / Untracked Changes -->
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 6px 4px; font-size:11px; color:#5c6e84; font-weight:600; text-transform:uppercase; letter-spacing:0.05em;">
+                        <span>Changes (@UnstagedFiles.Count)</span>
+                        @if (UnstagedFiles.Count > 0)
+                        {
+                            <button type="button" style="background:none; border:none; color:#6ee7b7; cursor:pointer; font-size:11px; font-weight:600; padding:0;"
+                                    @onclick="StageAllAsync">Stage All</button>
+                        }
+                    </div>
+                    @if (UnstagedFiles.Count == 0)
+                    {
+                        <div style="font-size:11.5px; color:#5c6e84; padding:4px 8px;">Working tree clean</div>
+                    }
+                    else
+                    {
+                        @foreach (var f in UnstagedFiles)
+                        {
+                            <div class="odh-session-row @(_selectedFile == f.Path && !_selectedStaged ? "active" : "")"
+                                 @onclick="@(() => SelectFileAsync(f.Path, staged: false))">
+                                <span class="odh-session-title" title="@f.Path">@f.Path</span>
+                                <span style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
+                                    <span style="font-family:monospace; font-size:11px; font-weight:600; color:#fcd34d;">@f.WorkTreeStatus</span>
+                                    <button type="button" title="Stage file"
+                                            style="background:none; border:none; color:#8a9bb0; cursor:pointer; display:inline-flex; padding:2px;"
+                                            @onclick="@(() => StageFileAsync(f.Path))"
+                                            @onclick:stopPropagation="true">
+                                        <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:14px;" />
+                                    </button>
+                                </span>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </aside>
+
+        <!-- Right Recessed Slate-Midnight Canvas: Toolbar, New PR Form, Colorized Diff, Open PRs -->
+        <section class="odh-canvas-frame">
+            <!-- Top Toolbar -->
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 16px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
+                <span style="display:inline-flex; align-items:center; gap:6px; font-size:13.5px; font-weight:600; color:#eef3f8;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:16px; color:#10b981;" />
+                    @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
+                </span>
+
+                <span style="display:inline-flex; align-items:center; gap:5px; color:#8a9bb0;">
+                    <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" Style="font-size:15px;" />
+                    <select class="odh-inline-select" value="@_status?.Branch" @onchange="OnBranchChanged" title="Switch Branch">
+                        @foreach (var b in _branches)
+                        {
+                            <option value="@b">@b</option>
+                        }
+                    </select>
+                </span>
+
+                @if (_status is not null && (_status.Ahead > 0 || _status.Behind > 0))
+                {
+                    <span style="font-family:monospace; font-size:11.5px; padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.12); color:#38bdf8; border:1px solid rgba(56,189,248,0.3);">
+                        ↑@_status.Ahead ↓@_status.Behind
+                    </span>
+                }
+
+                <div style="flex:1;"></div>
+
+                <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px;" @onclick="RefreshAsync">
+                    <MudIcon Icon="@Icons.Material.Outlined.Refresh" Size="Size.Small" Style="font-size:14px;" />
+                    <span>Refresh</span>
+                </button>
+                <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px;" @onclick="PullAsync">
+                    <MudIcon Icon="@Icons.Material.Outlined.Download" Size="Size.Small" Style="font-size:14px;" />
+                    <span>Pull</span>
+                </button>
+                <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; color:#38bdf8; border-color:rgba(56,189,248,0.35);" @onclick="PushAsync">
+                    <MudIcon Icon="@Icons.Material.Outlined.Upload" Size="Size.Small" Style="font-size:14px;" />
+                    <span>Push</span>
+                </button>
+                <button type="button" class="odh-send-pill" style="display:inline-flex; align-items:center; gap:5px;" @onclick="@(() => _showNewPr = !_showNewPr)">
+                    <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:15px;" />
+                    <span>New PR</span>
+                </button>
+            </div>
+
+            <!-- Main Scrollable Body -->
+            <div style="flex:1; min-height:0; overflow-y:auto; padding:16px 18px; display:flex; flex-direction:column; gap:14px;">
+                @if (!string.IsNullOrEmpty(_feedback))
+                {
+                    <div style="padding:9px 13px; border-radius:9px; font-size:12.5px; border:1px solid @(_feedbackIsError ? "rgba(239,68,68,0.45)" : "rgba(16,185,129,0.4)"); background:@(_feedbackIsError ? "rgba(239,68,68,0.1)" : "rgba(16,185,129,0.1)"); color:@(_feedbackIsError ? "#fca5a5" : "#6ee7b7");">
+                        @_feedback
+                    </div>
+                }
+
+                @if (_showNewPr)
+                {
+                    <div class="odh-agent-card" style="padding:14px 16px; gap:10px;">
+                        <div style="font-size:14px; font-weight:600; color:#eef3f8;">Create Pull / Merge Request</div>
+                        <MudGrid Spacing="2">
+                            <MudItem xs="12" sm="5"><MudTextField @bind-Value="_prTitle" Label="Title" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                            <MudItem xs="12" sm="3"><MudTextField @bind-Value="_prTargetBranch" Label="Target Branch" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                            <MudItem xs="12" sm="4" Class="d-flex align-center gap-2">
+                                <MudCheckBox @bind-Value="_prDraft" Label="Draft" />
+                                <MudSpacer />
+                                <button type="button" class="odh-send-pill" @onclick="CreatePrAsync">Create PR</button>
+                            </MudItem>
+                            <MudItem xs="12"><MudTextField @bind-Value="_prBody" Label="Description" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        </MudGrid>
+                    </div>
+                }
+
+                <!-- Diff Viewer -->
+                <div style="flex:1; min-height:240px; display:flex; flex-direction:column; background:#080c12; border:1px solid #202d3f; border-radius:10px; overflow:hidden;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-bottom:1px solid #202d3f; background:#0e1520; font-size:12px; color:#8a9bb0;">
+                        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+                            @(_selectedFile is null ? "All unstaged changes" : $"{_selectedFile} ({(_selectedStaged ? "staged" : "unstaged")})")
+                        </span>
+                        @if (_selectedFile is not null)
+                        {
+                            <button type="button" style="background:none; border:none; color:#6ee7b7; cursor:pointer; font-size:11.5px; padding:0;"
+                                    @onclick="ShowAllDiffAsync">Show all</button>
+                        }
+                    </div>
+                    <div style="flex:1; overflow:auto; padding:10px 12px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.5;">
+                        @if (string.IsNullOrEmpty(_diffText))
+                        {
+                            <div style="color:#5c6e84;">(no diff)</div>
+                        }
+                        else
+                        {
+                            @foreach (var line in _diffText.Replace("\r\n", "\n").Split('\n'))
+                            {
+                                var lineStyle = line.StartsWith("+", StringComparison.Ordinal) && !line.StartsWith("+++", StringComparison.Ordinal)
+                                    ? "color:#6ee7b7; background:rgba(16,185,129,0.08);"
+                                    : line.StartsWith("-", StringComparison.Ordinal) && !line.StartsWith("---", StringComparison.Ordinal)
+                                        ? "color:#fca5a5; background:rgba(239,68,68,0.08);"
+                                        : line.StartsWith("@@", StringComparison.Ordinal)
+                                            ? "color:#38bdf8;"
+                                            : "color:#c8d4e3;";
+                                <div style="white-space:pre-wrap; overflow-wrap:anywhere; padding:0 4px; @lineStyle">@(line.Length == 0 ? " " : line)</div>
+                            }
+                        }
+                    </div>
+                </div>
+
+                <!-- Open Pull / Merge Requests -->
+                @if (_pullRequests.Count > 0)
+                {
+                    <div class="odh-agent-card" style="padding:14px 16px; gap:8px;">
+                        <div style="font-size:13px; font-weight:600; color:#eef3f8;">
+                            Open Pull / Merge Requests (@_pullRequests.Count)
+                        </div>
+                        @foreach (var pr in _pullRequests)
+                        {
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; border-radius:8px; background:#0a0f16; border:1px solid #202d3f;">
+                                <a href="@pr.WebUrl" target="_blank" rel="noopener noreferrer"
+                                   style="color:#eef3f8; text-decoration:none; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                    <span style="color:#6ee7b7; font-family:monospace;">#@pr.Number</span> @pr.Title
+                                    <span style="color:#8a9bb0; font-size:11.5px; margin-left:6px;">(@pr.SourceBranch → @pr.TargetBranch)</span>
+                                </a>
+                                <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35); flex-shrink:0;">
+                                    @pr.State
+                                </span>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
     }
-</MudContainer>
+</div>
 
 @code {
+    private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private GitRepoStatus? _status;
     private IReadOnlyList<string> _branches = [];
     private IReadOnlyList<PullRequestSummary> _pullRequests = [];
     private string _commitMessage = "";
     private string? _selectedFile;
+    private bool _selectedStaged;
     private string _diffText = "";
     private string? _feedback;
     private bool _feedbackIsError;
@@ -169,7 +275,24 @@
     private List<GitFileStatus> UnstagedFiles =>
         _status?.Files.Where(f => f.WorkTreeStatus is not "." and not " ").ToList() ?? [];
 
-    protected override async Task OnInitializedAsync() => await RefreshAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _workspaces = await Workspaces.ListAsync();
+        if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
+            SessionState.SetActiveWorkspace(_workspaces[0]);
+        await RefreshAsync();
+    }
+
+    private async Task OnWorkspaceChanged(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+        var match = _workspaces.FirstOrDefault(w => w.Id == id);
+        if (match is null) return;
+        SessionState.SetActiveWorkspace(match);
+        _selectedFile = null;
+        _selectedStaged = false;
+        await RefreshAsync();
+    }
 
     private async Task RefreshAsync()
     {
@@ -180,7 +303,7 @@
         {
             _status = await GitOps.GetStatusAsync(ws.LocalPath);
             _branches = await GitOps.ListBranchesAsync(ws.LocalPath);
-            _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged: false, _selectedFile);
+            _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged: _selectedStaged, _selectedFile);
             await LoadPullRequestsAsync(ws);
         }
         catch (Exception ex)
@@ -194,7 +317,17 @@
         var ws = SessionState.ActiveWorkspace;
         if (ws is null) return;
         _selectedFile = path;
+        _selectedStaged = staged;
         _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged, path);
+    }
+
+    private async Task ShowAllDiffAsync()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null) return;
+        _selectedFile = null;
+        _selectedStaged = false;
+        _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged: false, null);
     }
 
     private async Task StageFileAsync(string path)
@@ -232,12 +365,20 @@
         }
     }
 
-    private async Task SwitchBranchAsync(string branch)
+    private async Task OnBranchChanged(ChangeEventArgs e)
     {
+        var branch = e.Value?.ToString();
         var ws = SessionState.ActiveWorkspace;
         if (ws is null || string.IsNullOrWhiteSpace(branch)) return;
-        await GitOps.CheckoutAsync(ws.LocalPath, branch);
-        await RefreshAsync();
+        try
+        {
+            await GitOps.CheckoutAsync(ws.LocalPath, branch);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            SetFeedback(ex.Message, error: true);
+        }
     }
 
     private async Task PullAsync()

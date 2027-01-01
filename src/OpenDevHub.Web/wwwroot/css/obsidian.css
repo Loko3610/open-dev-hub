@@ -133,7 +133,7 @@ html, body {
 /* 2-Tier Floating Composer Dock */
 .odh-composer-outer {
     width: 100%;
-    max-width: 790px;
+    max-width: 1040px;
     margin: 0 auto 18px;
     background: var(--odh-surface);
     border: 1px solid var(--odh-border);
@@ -164,6 +164,8 @@ html, body {
     outline: none;
     padding: 3px 8px;
     border-radius: 7px;
+    max-width: 220px;
+    text-overflow: ellipsis;
 }
 
 .odh-inline-select:hover {

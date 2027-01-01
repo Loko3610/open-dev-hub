@@ -4,6 +4,7 @@
 @inject AgentStore AgentStore
 @inject AgentOrchestrator Orchestrator
 @inject WorkspaceRegistry Workspaces
+@inject GitOperationsService GitOps
 @inject ProviderUsageCache UsageCache
 @inject OpenAiCompatibleAgentDriver OpenAiDriver
 @inject AnthropicAgentDriver AnthropicDriver
@@ -335,9 +336,25 @@
                         </select>
                     </span>
 
-                    <span style="display:inline-flex;align-items:center;gap:5px;">
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
                         <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" Style="font-size:14px;" />
-                        Local Checkout
+                        @if (_activeWorkspace is not null && _branches.Count > 0)
+                        {
+                            <select class="odh-inline-select" value="@_activeBranch" @onchange="OnBranchSelectChanged" disabled="@_isRunning" title="Git Branch">
+                                @if (!string.IsNullOrEmpty(_activeBranch) && !_branches.Contains(_activeBranch, StringComparer.Ordinal))
+                                {
+                                    <option value="@_activeBranch">@_activeBranch</option>
+                                }
+                                @foreach (var b in _branches)
+                                {
+                                    <option value="@b">@b</option>
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            <span>@(_activeWorkspace is null ? "No repo" : (_activeBranch ?? "No git"))</span>
+                        }
                     </span>
 
                     <div style="flex:1;"></div>
@@ -509,6 +526,8 @@
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private IReadOnlyList<AgentSession> _allSessions = [];
     private WorkspaceRecord? _activeWorkspace;
+    private string? _activeBranch;
+    private IReadOnlyList<string> _branches = [];
     private AgentSession? _session;
     private readonly List<AgentEvent> _timeline = [];
     private readonly AgentActivityTracker _activity = new();
@@ -636,11 +655,49 @@
         SyncProviderDefaults();
     }
 
-    private void OnWorkspaceSelectChanged(ChangeEventArgs e)
+    private async Task OnWorkspaceSelectChanged(ChangeEventArgs e)
     {
         var id = e.Value?.ToString() ?? GeneralWorkspaceId;
         _activeWorkspace = id == GeneralWorkspaceId ? null : _workspaces.FirstOrDefault(w => w.Id == id);
         if (_activeWorkspace is not null) SessionState.SetActiveWorkspace(_activeWorkspace);
+        await RefreshGitBranchAsync();
+    }
+
+    private async Task OnBranchSelectChanged(ChangeEventArgs e)
+    {
+        var target = e.Value?.ToString();
+        if (_activeWorkspace is null || string.IsNullOrWhiteSpace(target) || target == _activeBranch) return;
+        try
+        {
+            await GitOps.CheckoutAsync(_activeWorkspace.LocalPath, target);
+            await RefreshGitBranchAsync();
+        }
+        catch (Exception ex)
+        {
+            _timeline.Add(new AgentEvent(AgentEventKind.Error, "git", $"Branch switch failed: {ex.Message}", IsError: true));
+        }
+    }
+
+    private async Task RefreshGitBranchAsync()
+    {
+        if (_activeWorkspace is null || !Directory.Exists(_activeWorkspace.LocalPath))
+        {
+            _activeBranch = null;
+            _branches = [];
+            return;
+        }
+
+        try
+        {
+            var status = await GitOps.GetStatusAsync(_activeWorkspace.LocalPath);
+            _activeBranch = status.Branch;
+            _branches = await GitOps.ListBranchesAsync(_activeWorkspace.LocalPath);
+        }
+        catch
+        {
+            _activeBranch = null;
+            _branches = [];
+        }
     }
 
     private void OnPermissionSelectChanged(ChangeEventArgs e)
@@ -690,6 +747,7 @@
         _focusedAgentHandle = null;
         if (ws is not null) SessionState.SetActiveWorkspace(ws);
         _activity.ResetForNewTurn();
+        await RefreshGitBranchAsync();
 
         var history = await AgentStore.GetMessagesAsync(session.Id);
         _timeline.Clear();
@@ -735,6 +793,7 @@
                 StateHasChanged();
             }
             await UsageCache.RefreshAsync();
+            await RefreshGitBranchAsync();
         }
         catch (OperationCanceledException)
         {
