@@ -160,6 +160,86 @@ public static class BuiltInModules
                 """),
 
         new(
+            Id: "cli-agy",
+            Name: "Antigravity CLI (agy)",
+            Description: "Google Antigravity coding agent CLI.",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "export PATH=\"$HOME/.local/bin:$PATH\"; agy --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl -fsSL https://antigravity.google/cli/install.sh | bash
+                """,
+            AuthHint: "agy"),
+
+        new(
+            Id: "cli-claude",
+            Name: "Claude Code (claude)",
+            Description: "Anthropic Claude Code CLI (Pro/Max subscription or API key).",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "claude --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                npm install -g @anthropic-ai/claude-code@latest
+                """,
+            LatestVersionCommand: "npm view @anthropic-ai/claude-code version 2>/dev/null | head -n1",
+            AuthHint: "claude login"),
+
+        new(
+            Id: "cli-gemini",
+            Name: "Gemini CLI (gemini)",
+            Description: "Google Gemini CLI coding agent.",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "gemini --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                npm install -g @google/gemini-cli@latest
+                """,
+            LatestVersionCommand: "npm view @google/gemini-cli version 2>/dev/null | head -n1",
+            AuthHint: "gemini"),
+
+        new(
+            Id: "cli-codex",
+            Name: "OpenAI Codex CLI (codex)",
+            Description: "OpenAI Codex CLI coding agent (ChatGPT Plus/Pro or API key).",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "codex --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                npm install -g @openai/codex@latest
+                """,
+            LatestVersionCommand: "npm view @openai/codex version 2>/dev/null | head -n1",
+            AuthHint: "codex login"),
+
+        new(
+            Id: "cli-opencode",
+            Name: "OpenCode (opencode)",
+            Description: "Open-source multi-provider terminal coding agent.",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "export PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$PATH\"; opencode --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl -fsSL https://opencode.ai/install | bash
+                """,
+            LatestVersionCommand: "npm view opencode-ai version 2>/dev/null | head -n1",
+            AuthHint: "opencode auth login"),
+
+        new(
+            Id: "cli-aider",
+            Name: "Aider (aider)",
+            Description: "AI pair programming in your git repo.",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "export PATH=\"$HOME/.local/bin:$PATH\"; aider --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                if command -v uv &>/dev/null || [[ -x "$HOME/.local/bin/uv" ]]; then
+                    "$HOME/.local/bin/uv" tool install --upgrade aider-chat || uv tool install --upgrade aider-chat
+                else
+                    pip3 install --user --upgrade aider-chat
+                fi
+                """,
+            LatestVersionCommand: "curl -fsSL https://pypi.org/pypi/aider-chat/json 2>/dev/null | jq -r '.info.version'"),
+
+        new(
             Id: "caddy",
             Name: "Caddy HTTPS Proxy",
             Description: "Automatic HTTPS reverse proxy in front of Open Dev Hub.",

@@ -17,12 +17,16 @@ public sealed record EnvironmentModuleDefinition(
     string InstallScript,
     string? UninstallScript = null,
     bool SupportsVersions = false,
-    string? DefaultVersion = null);
+    string? DefaultVersion = null,
+    string? LatestVersionCommand = null,
+    string? AuthHint = null);
 
 public sealed record EnvironmentModuleStatus(
     EnvironmentModuleDefinition Module,
     bool IsInstalled,
-    string? InstalledVersion);
+    string? InstalledVersion,
+    string? LatestVersion = null,
+    bool UpdateAvailable = false);
 
 public sealed record ModuleRunEvent(
     DateTimeOffset Timestamp,

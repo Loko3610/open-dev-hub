@@ -104,6 +104,24 @@ public sealed class EnvironmentManagerTests
         Assert.False(SelfUpdateService.IsNewerVersion("v0.2.0", "0.2.0"));
     }
 
+    [Fact]
+    public async Task GetStatusAsync_DetectsCliUpdateWhenLatestVersionIsNewer()
+    {
+        var runner = new FakeProcessRunner(script =>
+            script.Contains("npm view", StringComparison.Ordinal)
+                ? new ProcessCaptureResult(0, "1.4.0", "")
+                : new ProcessCaptureResult(0, "claude 1.2.3", ""));
+        var manager = new EnvironmentManager(runner);
+
+        var status = await manager.GetStatusAsync("cli-claude", checkForUpdate: true);
+
+        Assert.True(status.IsInstalled);
+        Assert.Equal("claude 1.2.3", status.InstalledVersion);
+        Assert.Equal("1.4.0", status.LatestVersion);
+        Assert.True(status.UpdateAvailable);
+        Assert.False(EnvironmentManager.IsUpdateAvailable("claude 1.4.0", "1.4.0"));
+    }
+
     private sealed class FakeProcessRunner(Func<string, ProcessCaptureResult>? onCapture = null) : IProcessRunner
     {
         public IReadOnlyDictionary<string, string>? LastEnvironment { get; private set; }

@@ -18,7 +18,74 @@
 
     <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
         <!-- TAB 1: AGENTS -->
-        <MudTabPanel Text="Agents" Icon="@Icons.Material.Filled.SmartToy">
+        <MudTabPanel Text="Agents" Icon="@Icons.Material.Outlined.SmartToy">
+            <!-- AI CLI Downloader & Update Checker -->
+            <MudPaper Class="pa-4 mb-4" Outlined="true">
+                <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Style="font-weight:600;">AI CLI Tools &amp; Updates</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Download, update, or authenticate coding agent CLIs directly on this VM.</MudText>
+                    </div>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_isCheckingCliUpdates" OnClick="CheckCliUpdatesAsync">
+                        @(_isCheckingCliUpdates ? "Checking…" : "Check for Updates")
+                    </MudButton>
+                </div>
+
+                <MudGrid Spacing="2">
+                    @foreach (var cli in _aiCliStatuses)
+                    {
+                        <MudItem xs="12" md="6">
+                            <MudPaper Class="pa-3" Outlined="true" Style="background:#0a0f16;">
+                                <div class="d-flex align-center justify-space-between mb-1">
+                                    <MudText Typo="Typo.subtitle2"><strong>@cli.Module.Name</strong></MudText>
+                                    @if (cli.UpdateAvailable)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled">
+                                            Update: @cli.LatestVersion
+                                        </MudChip>
+                                    }
+                                    else if (cli.IsInstalled)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">
+                                            @cli.InstalledVersion
+                                        </MudChip>
+                                    }
+                                    else
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Not Installed</MudChip>
+                                    }
+                                </div>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;" Class="mb-2">@cli.Module.Description</MudText>
+                                <div class="d-flex align-center gap-2">
+                                    <MudButton Size="Size.Small" Variant="@(cli.UpdateAvailable || !cli.IsInstalled ? Variant.Filled : Variant.Outlined)"
+                                               Color="@(cli.UpdateAvailable ? Color.Warning : Color.Primary)"
+                                               Disabled="_isInstallingEnv"
+                                               OnClick="@(() => InstallModuleAsync(cli.Module))">
+                                        @(cli.UpdateAvailable ? "Update" : cli.IsInstalled ? "Reinstall" : "Download & Install")
+                                    </MudButton>
+                                    @if (cli.IsInstalled && !string.IsNullOrWhiteSpace(cli.Module.AuthHint))
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" Href="/terminal">
+                                            Sign In (@cli.Module.AuthHint)
+                                        </MudButton>
+                                    }
+                                </div>
+                            </MudPaper>
+                        </MudItem>
+                    }
+                </MudGrid>
+
+                @if (_installLogs.Count > 0)
+                {
+                    <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#070a0f; font-family:monospace; font-size:12px; max-height:200px; overflow:auto;">
+                        @foreach (var line in _installLogs)
+                        {
+                            <div>@line</div>
+                        }
+                    </MudPaper>
+                }
+            </MudPaper>
+
             <MudPaper Class="pa-4 mb-4" Outlined="true">
                 <MudText Typo="Typo.subtitle1" Class="mb-3">Add Agent Profile</MudText>
                 <MudGrid Spacing="2">
@@ -260,10 +327,12 @@
     private DeviceFlowStartResult? _activeDeviceFlow;
     private string _secretProvider = "anthropic", _secretLabel = "", _secretValue = "";
 
-    // Environments
+    // Environments & AI CLIs
     private IReadOnlyList<EnvironmentModuleStatus> _envStatuses = [];
+    private IReadOnlyList<EnvironmentModuleStatus> _aiCliStatuses = [];
     private readonly List<string> _installLogs = [];
     private bool _isInstallingEnv;
+    private bool _isCheckingCliUpdates;
 
     // Workspaces
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
@@ -341,7 +410,24 @@
         _secrets = await Vault.ListMetadataAsync();
     }
 
-    private async Task RefreshEnvironmentsAsync() => _envStatuses = await EnvManager.GetAllStatusesAsync();
+    private async Task RefreshEnvironmentsAsync()
+    {
+        _envStatuses = await EnvManager.GetAllStatusesAsync();
+        _aiCliStatuses = _envStatuses.Where(s => s.Module.Category == ModuleCategory.AiTool).ToList();
+    }
+
+    private async Task CheckCliUpdatesAsync()
+    {
+        _isCheckingCliUpdates = true;
+        try
+        {
+            _aiCliStatuses = await EnvManager.GetStatusesByCategoryAsync(ModuleCategory.AiTool, checkForUpdates: true);
+        }
+        finally
+        {
+            _isCheckingCliUpdates = false;
+        }
+    }
 
     private async Task InstallModuleAsync(EnvironmentModuleDefinition mod)
     {

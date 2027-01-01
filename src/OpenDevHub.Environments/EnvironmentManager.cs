@@ -20,18 +20,63 @@ public sealed partial class EnvironmentManager
     public EnvironmentModuleDefinition? FindModule(string moduleId) =>
         _modules.TryGetValue(moduleId, out var def) ? def : null;
 
-    public async Task<EnvironmentModuleStatus> GetStatusAsync(string moduleId, CancellationToken cancellationToken = default)
+    public async Task<EnvironmentModuleStatus> GetStatusAsync(
+        string moduleId,
+        bool checkForUpdate = false,
+        CancellationToken cancellationToken = default)
     {
         var module = RequireModule(moduleId);
         var result = await _runner.RunBashCaptureAsync(module.DetectCommand, cancellationToken: cancellationToken);
         var installed = result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StdOut);
-        return new EnvironmentModuleStatus(module, installed, installed ? result.StdOut : null);
+        var installedVer = installed ? result.StdOut : null;
+
+        string? latestVer = null;
+        var updateAvailable = false;
+
+        if (checkForUpdate && !string.IsNullOrWhiteSpace(module.LatestVersionCommand))
+        {
+            var latestRes = await _runner.RunBashCaptureAsync(module.LatestVersionCommand, cancellationToken: cancellationToken);
+            if (latestRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(latestRes.StdOut))
+            {
+                latestVer = latestRes.StdOut;
+                if (installedVer is not null)
+                    updateAvailable = IsUpdateAvailable(installedVer, latestVer);
+            }
+        }
+
+        return new EnvironmentModuleStatus(module, installed, installedVer, latestVer, updateAvailable);
     }
 
-    public async Task<IReadOnlyList<EnvironmentModuleStatus>> GetAllStatusesAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<EnvironmentModuleStatus>> GetAllStatusesAsync(
+        bool checkForUpdates = false,
+        CancellationToken cancellationToken = default)
     {
-        var tasks = _modules.Values.Select(m => GetStatusAsync(m.Id, cancellationToken));
+        var tasks = _modules.Values.Select(m => GetStatusAsync(m.Id, checkForUpdates, cancellationToken));
         return await Task.WhenAll(tasks);
+    }
+
+    public async Task<IReadOnlyList<EnvironmentModuleStatus>> GetStatusesByCategoryAsync(
+        ModuleCategory category,
+        bool checkForUpdates = false,
+        CancellationToken cancellationToken = default)
+    {
+        var tasks = _modules.Values
+            .Where(m => m.Category == category)
+            .Select(m => GetStatusAsync(m.Id, checkForUpdates, cancellationToken));
+        return await Task.WhenAll(tasks);
+    }
+
+    public static bool IsUpdateAvailable(string installedOutput, string latestOutput)
+    {
+        var instMatch = SemVerExtractRegex().Match(installedOutput);
+        var latMatch = SemVerExtractRegex().Match(latestOutput);
+        if (instMatch.Success && latMatch.Success &&
+            Version.TryParse(instMatch.Value, out var instVer) &&
+            Version.TryParse(latMatch.Value, out var latVer))
+        {
+            return latVer > instVer;
+        }
+        return false;
     }
 
     public IAsyncEnumerable<ModuleRunEvent> InstallAsync(
@@ -61,4 +106,7 @@ public sealed partial class EnvironmentManager
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]+$")]
     private static partial Regex SafeVersionRegex();
+
+    [GeneratedRegex(@"\d+\.\d+(?:\.\d+)?")]
+    private static partial Regex SemVerExtractRegex();
 }
