@@ -159,11 +159,11 @@ public static class ProviderModelCatalog
     }
 
     /// <summary>
-    /// Parses `agy usage --json` output and returns the highest-used quota percentage and its reset time.
+    /// Parses `agy usage --json` output into descriptive per-group / per-window quota buckets (e.g. "Gemini · 5h", "Gemini · Weekly").
     /// </summary>
-    public static (double PercentUsed, DateTimeOffset? ResetsAt)? ParseAgyUsageJson(string rawJson)
+    public static IReadOnlyList<QuotaBucket> ParseAgyUsageBuckets(string rawJson)
     {
-        if (string.IsNullOrWhiteSpace(rawJson)) return null;
+        if (string.IsNullOrWhiteSpace(rawJson)) return [];
         try
         {
             using var doc = JsonDocument.Parse(rawJson);
@@ -171,39 +171,54 @@ public static class ProviderModelCatalog
                 !cmd.TryGetProperty("data", out var data) ||
                 !data.TryGetProperty("groups", out var groups) ||
                 groups.ValueKind != JsonValueKind.Array)
-                return null;
+                return [];
 
-            double? maxUsed = null;
-            DateTimeOffset? resetAt = null;
+            var result = new List<QuotaBucket>();
 
             foreach (var group in groups.EnumerateArray())
             {
+                var groupName = group.TryGetProperty("name", out var gNameEl) ? gNameEl.GetString() ?? "" : "";
+                var shortGroup = groupName.Contains("Gemini", StringComparison.OrdinalIgnoreCase) ? "Gemini"
+                    : groupName.Contains("Claude", StringComparison.OrdinalIgnoreCase) ? "Claude/GPT"
+                    : groupName.Trim();
+
                 if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array)
                     continue;
 
+                var groupBuckets = new List<(int SortOrder, QuotaBucket Bucket)>();
                 foreach (var bucket in buckets.EnumerateArray())
                 {
                     if (!bucket.TryGetProperty("remaining_fraction", out var remEl) || !remEl.TryGetDouble(out var rem))
                         continue;
 
-                    var usedPct = Math.Clamp((1.0 - rem) * 100.0, 0.0, 100.0);
-                    if (maxUsed is null || usedPct > maxUsed.Value)
+                    var window = bucket.TryGetProperty("window", out var wEl) ? wEl.GetString() ?? "" : "";
+                    var (windowLabel, sortOrder) = window.ToLowerInvariant() switch
                     {
-                        maxUsed = usedPct;
-                        resetAt = bucket.TryGetProperty("reset_time", out var rtEl) &&
-                                  rtEl.ValueKind == JsonValueKind.String &&
-                                  DateTimeOffset.TryParse(rtEl.GetString(), out var parsed)
-                            ? parsed
-                            : null;
-                    }
+                        "5h" => ("5h", 0),
+                        "daily" or "1d" or "24h" => ("Daily", 1),
+                        "weekly" or "7d" => ("Weekly", 2),
+                        _ => (string.IsNullOrWhiteSpace(window) ? "Quota" : window, 3)
+                    };
+
+                    var usedPct = Math.Round(Math.Clamp((1.0 - rem) * 100.0, 0.0, 100.0), 1);
+                    DateTimeOffset? resetAt = bucket.TryGetProperty("reset_time", out var rtEl) &&
+                                              rtEl.ValueKind == JsonValueKind.String &&
+                                              DateTimeOffset.TryParse(rtEl.GetString(), out var parsed)
+                        ? parsed
+                        : null;
+
+                    var label = string.IsNullOrEmpty(shortGroup) ? windowLabel : $"{shortGroup} · {windowLabel}";
+                    groupBuckets.Add((sortOrder, new QuotaBucket(label, usedPct, resetAt)));
                 }
+
+                result.AddRange(groupBuckets.OrderBy(x => x.SortOrder).Select(x => x.Bucket));
             }
 
-            return maxUsed is { } pct ? (Math.Round(pct, 1), resetAt) : null;
+            return result;
         }
         catch (JsonException)
         {
-            return null;
+            return [];
         }
     }
 

@@ -194,10 +194,10 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
         return stdout is null ? [] : ProviderModelCatalog.ParseAgyModelsOutput(stdout);
     }
 
-    public static async Task<(double PercentUsed, DateTimeOffset? ResetsAt)?> FetchAgyUsageQuotaAsync(CancellationToken cancellationToken = default)
+    public static async Task<IReadOnlyList<QuotaBucket>> FetchAgyUsageBucketsAsync(CancellationToken cancellationToken = default)
     {
         var stdout = await RunQuickCliCommandAsync("agy", ["usage", "--json"], TimeSpan.FromSeconds(8), cancellationToken);
-        return stdout is null ? null : ProviderModelCatalog.ParseAgyUsageJson(stdout);
+        return stdout is null ? [] : ProviderModelCatalog.ParseAgyUsageBuckets(stdout);
     }
 
     private static (string ResolvedCommand, string FullPathEnv) ResolveExecutable(string command)

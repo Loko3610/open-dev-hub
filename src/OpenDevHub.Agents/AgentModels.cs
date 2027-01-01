@@ -60,6 +60,11 @@ public enum ProviderBillingMode
     LocalFree
 }
 
+public sealed record QuotaBucket(
+    string Label,
+    double PercentUsed,
+    DateTimeOffset? ResetsAt = null);
+
 public sealed record ProviderUsageSummary(
     string ProviderKey,
     long InputTokens,
@@ -69,7 +74,8 @@ public sealed record ProviderUsageSummary(
     DateTimeOffset? LastUsedAt,
     ProviderBillingMode BillingMode = ProviderBillingMode.ApiPayAsYouGo,
     double? QuotaPercentUsed = null,
-    DateTimeOffset? QuotaResetsAt = null);
+    DateTimeOffset? QuotaResetsAt = null,
+    IReadOnlyList<QuotaBucket>? QuotaBuckets = null);
 
 public sealed record AgentMessage(
     string Id,

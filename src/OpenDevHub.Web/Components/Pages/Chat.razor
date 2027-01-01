@@ -63,22 +63,44 @@
             <!-- Instant Provider Usage (Subscription % / API $ / Local) -->
             @if (UsageCache.Current.Count > 0)
             {
-                <div style="border-top:1px solid #1e1e24; padding:10px 4px 8px; display:flex; flex-direction:column; gap:6px;">
+                <div style="border-top:1px solid #1e1e24; padding:10px 4px 8px; display:flex; flex-direction:column; gap:8px;">
                     <div style="font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:#5e5e69; font-weight:600;">Usage</div>
                     @foreach (var u in UsageCache.Current)
                     {
-                        <div>
-                            <div style="display:flex; justify-content:space-between; font-size:11px; color:#b8b8c2;">
-                                <span>@u.ProviderKey</span>
-                                <span style="font-family:monospace; color:#8b8b96;">@FormatUsageLabel(u)</span>
+                        @if (u.QuotaBuckets is { Count: > 0 } buckets)
+                        {
+                            <div style="display:flex; flex-direction:column; gap:5px;">
+                                <div style="font-size:10.5px; color:#8a9bb0; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">@u.ProviderKey</div>
+                                @foreach (var b in buckets)
+                                {
+                                    var resetHint = FormatResetCountdown(b.ResetsAt);
+                                    <div title="@(string.IsNullOrEmpty(resetHint) ? b.Label : $"{b.Label} — resets {resetHint}")">
+                                        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:6px; font-size:11px; color:#b8b8c2;">
+                                            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@b.Label</span>
+                                            <span style="font-family:monospace; color:#8b8b96; flex-shrink:0;">@($"{b.PercentUsed:0}%") used@(string.IsNullOrEmpty(resetHint) ? "" : $" · {resetHint}")</span>
+                                        </div>
+                                        <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:2px; overflow:hidden;">
+                                            <div style="height:100%; width:@($"{b.PercentUsed:0}%"); background:@(b.PercentUsed >= 90 ? "#ef4444" : b.PercentUsed >= 75 ? "#f59e0b" : "#10b981");"></div>
+                                        </div>
+                                    </div>
+                                }
                             </div>
-                            @if (u.BillingMode == ProviderBillingMode.SubscriptionQuota && u.QuotaPercentUsed is { } pct)
-                            {
-                                <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:3px; overflow:hidden;">
-                                    <div style="height:100%; width:@($"{pct:0}%"); background:@(pct >= 90 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "#2dd4bf");"></div>
+                        }
+                        else
+                        {
+                            <div>
+                                <div style="display:flex; justify-content:space-between; font-size:11px; color:#b8b8c2;">
+                                    <span>@u.ProviderKey</span>
+                                    <span style="font-family:monospace; color:#8b8b96;">@FormatUsageLabel(u)</span>
                                 </div>
-                            }
-                        </div>
+                                @if (u.BillingMode == ProviderBillingMode.SubscriptionQuota && u.QuotaPercentUsed is { } pct)
+                                {
+                                    <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:3px; overflow:hidden;">
+                                        <div style="height:100%; width:@($"{pct:0}%"); background:@(pct >= 90 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "#10b981");"></div>
+                                    </div>
+                                }
+                            </div>
+                        }
                     }
                 </div>
             }
@@ -155,16 +177,16 @@
                         }
                         else if (item.Kind == AgentEventKind.ThinkingDelta)
                         {
-                            <div style="align-self:flex-start; color:#8a9bb0; font-size:12.5px; line-height:1.5; max-width:100%; border-left:2px solid #202d3f; padding-left:10px; white-space:pre-wrap;">
+                            <div style="align-self:flex-start; color:#8a9bb0; font-size:12.5px; line-height:1.5; max-width:100%; border-left:2px solid #202d3f; padding-left:10px;">
                                 <div style="font-size:11px; color:#5c6e84; margin-bottom:2px;">@@@item.AgentHandle · status</div>
-                                @item.Text
+                                <div style="white-space:pre-wrap;">@item.Text?.Trim()</div>
                             </div>
                         }
                         else if (item.Kind == AgentEventKind.Error)
                         {
-                            <div style="align-self:flex-start; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:9px 12px; font-size:13px; line-height:1.5; max-width:100%; white-space:pre-wrap;">
+                            <div style="align-self:flex-start; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:9px 12px; font-size:13px; line-height:1.5; max-width:100%;">
                                 <div style="font-size:11px; color:#f87171; margin-bottom:3px;">@@@item.AgentHandle · error</div>
-                                @item.Text
+                                <div style="white-space:pre-wrap;">@item.Text?.Trim()</div>
                             </div>
                         }
                         else
@@ -707,11 +729,21 @@
 
     private static string FormatUsageLabel(ProviderUsageSummary u) => u.BillingMode switch
     {
-        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct => $"{pct:0}%",
+        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct => $"{pct:0}% used",
         ProviderBillingMode.SubscriptionQuota => $"{u.RequestCount} req",
         ProviderBillingMode.LocalFree => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · local",
         _ => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · ${u.EstimatedCostUsd:0.00}"
     };
+
+    private static string FormatResetCountdown(DateTimeOffset? resetsAt)
+    {
+        if (resetsAt is null) return "";
+        var diff = resetsAt.Value - DateTimeOffset.UtcNow;
+        if (diff <= TimeSpan.Zero) return "";
+        if (diff.TotalDays >= 1) return $"{(int)diff.TotalDays}d {diff.Hours}h";
+        if (diff.TotalHours >= 1) return $"{(int)diff.TotalHours}h";
+        return $"{Math.Max(1, (int)diff.TotalMinutes)}m";
+    }
 
     private static string FormatTokens(long total) =>
         total >= 1_000_000 ? $"{total / 1_000_000.0:0.0}M"

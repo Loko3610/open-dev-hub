@@ -9,7 +9,7 @@ namespace OpenDevHub.Web.Services;
 /// </summary>
 public sealed class ProviderUsageCache(AgentStore store)
 {
-    private readonly ConcurrentDictionary<string, (double PercentUsed, DateTimeOffset? ResetsAt)> _quotaSnapshots =
+    private readonly ConcurrentDictionary<string, (double PercentUsed, DateTimeOffset? ResetsAt, IReadOnlyList<QuotaBucket>? Buckets)> _quotaSnapshots =
         new(StringComparer.OrdinalIgnoreCase);
 
     private volatile IReadOnlyList<ProviderUsageSummary> _snapshot = [];
@@ -17,10 +17,14 @@ public sealed class ProviderUsageCache(AgentStore store)
 
     public IReadOnlyList<ProviderUsageSummary> Current => _snapshot;
 
-    public void SetSubscriptionQuota(string providerKey, double percentUsed, DateTimeOffset? resetsAt = null)
+    public void SetSubscriptionQuota(
+        string providerKey,
+        double percentUsed,
+        DateTimeOffset? resetsAt = null,
+        IReadOnlyList<QuotaBucket>? buckets = null)
     {
         var clamped = Math.Clamp(percentUsed, 0, 100);
-        _quotaSnapshots[providerKey.Trim().ToLowerInvariant()] = (clamped, resetsAt);
+        _quotaSnapshots[providerKey.Trim().ToLowerInvariant()] = (clamped, resetsAt, buckets);
     }
 
     public async Task RefreshAsync(bool probeLiveQuotas = true, CancellationToken cancellationToken = default)
@@ -28,9 +32,12 @@ public sealed class ProviderUsageCache(AgentStore store)
         if (probeLiveQuotas && DateTimeOffset.UtcNow - _lastLiveProbeUtc > TimeSpan.FromSeconds(15))
         {
             _lastLiveProbeUtc = DateTimeOffset.UtcNow;
-            var agyQuota = await CliWrapperAgentDriver.FetchAgyUsageQuotaAsync(cancellationToken);
-            if (agyQuota is { } q)
-                SetSubscriptionQuota("agy", q.PercentUsed, q.ResetsAt);
+            var agyBuckets = await CliWrapperAgentDriver.FetchAgyUsageBucketsAsync(cancellationToken);
+            if (agyBuckets.Count > 0)
+            {
+                var top = agyBuckets.MaxBy(b => b.PercentUsed)!;
+                SetSubscriptionQuota("agy", top.PercentUsed, top.ResetsAt, agyBuckets);
+            }
         }
 
         var ledger = await store.GetProviderUsageSummariesAsync(cancellationToken: cancellationToken);
@@ -55,7 +62,8 @@ public sealed class ProviderUsageCache(AgentStore store)
                 {
                     BillingMode = ProviderBillingMode.SubscriptionQuota,
                     QuotaPercentUsed = quota.PercentUsed,
-                    QuotaResetsAt = quota.ResetsAt
+                    QuotaResetsAt = quota.ResetsAt,
+                    QuotaBuckets = quota.Buckets
                 };
             }
             else
@@ -69,7 +77,8 @@ public sealed class ProviderUsageCache(AgentStore store)
                     LastUsedAt: null,
                     BillingMode: ProviderBillingMode.SubscriptionQuota,
                     QuotaPercentUsed: quota.PercentUsed,
-                    QuotaResetsAt: quota.ResetsAt);
+                    QuotaResetsAt: quota.ResetsAt,
+                    QuotaBuckets: quota.Buckets);
             }
         }
 

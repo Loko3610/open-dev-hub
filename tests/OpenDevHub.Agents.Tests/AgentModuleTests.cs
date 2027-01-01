@@ -221,17 +221,17 @@ public sealed class AgentModuleTests : IDisposable
         var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-high", CliPresetId: "agy");
         var agyCtx = new AgentTurnContext(session, agyProfile, _tempDir, "Refactor auth", [], [agyProfile], InteractionMode: AgentInteractionMode.Plan, ReasoningEffort: "XHigh");
         var agyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx, agyPreset);
-        Assert.Equal(["-p", "--model", "gemini-4-neon-high", "--effort", "xhigh", "--mode", "plan", "Refactor auth"], agyArgs);
+        Assert.Equal(["--model", "gemini-4-neon-high", "--effort", "xhigh", "--mode", "plan", "-p", "Refactor auth"], agyArgs);
 
         // Default placeholder model with AskOnWriteAndShell passes --mode auto so headless agy doesn't auto-deny
         var defaultProfile = agyProfile with { ModelOrCommand = ProviderModelCatalog.AgyDefaultModelLabel };
         var defaultArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = defaultProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
-        Assert.Equal(["-p", "--mode", "auto", "Refactor auth"], defaultArgs);
+        Assert.Equal(["--mode", "auto", "-p", "Refactor auth"], defaultArgs);
 
         // AutoApprove passes --dangerously-skip-permissions for agy
         var fullAccessProfile = defaultProfile with { ApprovalPolicy = ToolApprovalPolicy.AutoApprove };
         var fullArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = fullAccessProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
-        Assert.Equal(["-p", "--dangerously-skip-permissions", "Refactor auth"], fullArgs);
+        Assert.Equal(["--dangerously-skip-permissions", "-p", "Refactor auth"], fullArgs);
 
         // Custom template expands {model}, {reasoning}, and {prompt}
         var customProfile = agyProfile with { CliArgsTemplate = "--run {model} --lvl {reasoning} --msg {prompt}" };
@@ -268,8 +268,8 @@ public sealed class AgentModuleTests : IDisposable
                     {
                       "name": "Gemini Models",
                       "buckets": [
-                        { "id": "gemini-weekly", "remaining_fraction": 0.58, "reset_time": "2027-01-02T21:51:24Z" },
-                        { "id": "gemini-5h", "remaining_fraction": 0.73, "reset_time": "2027-01-02T02:15:28Z" }
+                        { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.58, "reset_time": "2027-01-02T21:51:24Z" },
+                        { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.73, "reset_time": "2027-01-02T02:15:28Z" }
                       ]
                     }
                   ]
@@ -278,10 +278,13 @@ public sealed class AgentModuleTests : IDisposable
             }
             """;
 
-        var parsed = ProviderModelCatalog.ParseAgyUsageJson(usageJson);
-        Assert.NotNull(parsed);
-        Assert.Equal(42.0, parsed!.Value.PercentUsed);
-        Assert.Equal(DateTimeOffset.Parse("2027-01-02T21:51:24Z"), parsed.Value.ResetsAt);
+        var buckets = ProviderModelCatalog.ParseAgyUsageBuckets(usageJson);
+        Assert.Equal(2, buckets.Count);
+        Assert.Equal("Gemini · 5h", buckets[0].Label);
+        Assert.Equal(27.0, buckets[0].PercentUsed);
+        Assert.Equal("Gemini · Weekly", buckets[1].Label);
+        Assert.Equal(42.0, buckets[1].PercentUsed);
+        Assert.Equal(DateTimeOffset.Parse("2027-01-02T21:51:24Z"), buckets[1].ResetsAt);
     }
 
     [Fact]
