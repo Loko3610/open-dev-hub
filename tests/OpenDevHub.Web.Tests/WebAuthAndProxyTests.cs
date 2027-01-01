@@ -185,6 +185,32 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.Equal(pngBytes, await fetchResp.Content.ReadAsByteArrayAsync());
     }
 
+    [Theory]
+    [InlineData("", OpenDevHub.Web.Services.HubMainTab.Chat)]
+    [InlineData("/", OpenDevHub.Web.Services.HubMainTab.Chat)]
+    [InlineData("/?foo=bar", OpenDevHub.Web.Services.HubMainTab.Chat)]
+    [InlineData("git", OpenDevHub.Web.Services.HubMainTab.Git)]
+    [InlineData("/git/", OpenDevHub.Web.Services.HubMainTab.Git)]
+    [InlineData("terminal", OpenDevHub.Web.Services.HubMainTab.Terminal)]
+    [InlineData("terminal?tab=2#top", OpenDevHub.Web.Services.HubMainTab.Terminal)]
+    [InlineData("editor", OpenDevHub.Web.Services.HubMainTab.Editor)]
+    [InlineData("desktop", OpenDevHub.Web.Services.HubMainTab.Desktop)]
+    [InlineData("settings", OpenDevHub.Web.Services.HubMainTab.Settings)]
+    [InlineData("SETTINGS", OpenDevHub.Web.Services.HubMainTab.Settings)]
+    public void HubSessionState_ResolvesMainTabRoutes(string path, OpenDevHub.Web.Services.HubMainTab expected)
+    {
+        Assert.Equal(expected, OpenDevHub.Web.Services.HubSessionState.ResolveMainTab(path));
+    }
+
+    [Theory]
+    [InlineData("login")]
+    [InlineData("unknown/page")]
+    [InlineData("settings/advanced")]
+    public void HubSessionState_ReturnsNullForNonMainTabRoutes(string path)
+    {
+        Assert.Null(OpenDevHub.Web.Services.HubSessionState.ResolveMainTab(path));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
 }

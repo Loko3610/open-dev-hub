@@ -3,6 +3,10 @@ window.openDevHubTerm = (function () {
     const encoder = new TextEncoder();
     let lastActiveId = null;
 
+    function isVisible(el) {
+        return !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
+    }
+
     function sendResize(ws, cols, rows) {
         if (!ws || ws.readyState !== WebSocket.OPEN || !cols || !rows) return;
         ws.send(encoder.encode(`${cols},${rows}`));
@@ -14,7 +18,7 @@ window.openDevHubTerm = (function () {
 
         const existing = instances.get(elementId);
         if (existing && existing.sessionName === sessionName && container.contains(existing.hostEl)) {
-            if (existing.fitAddon) {
+            if (existing.fitAddon && isVisible(container)) {
                 try {
                     existing.fitAddon.fit();
                     sendResize(existing.ws, existing.term.cols, existing.term.rows);
@@ -27,7 +31,7 @@ window.openDevHubTerm = (function () {
         container.innerHTML = '';
 
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const entry = { sessionName, ws: null, term: null, fitAddon: null, resizeObserver: null, fallbackEl: null, hostEl: null };
+        const entry = { sessionName, container, ws: null, term: null, fitAddon: null, resizeObserver: null, fallbackEl: null, hostEl: null };
 
         if (window.Terminal) {
             const term = new window.Terminal({
@@ -69,9 +73,10 @@ window.openDevHubTerm = (function () {
 
             let fitTimer = null;
             const resizeObserver = new ResizeObserver(() => {
+                if (!isVisible(container)) return;
                 if (fitTimer) clearTimeout(fitTimer);
                 fitTimer = setTimeout(() => {
-                    if (fitAddon) { try { fitAddon.fit(); } catch {} }
+                    if (fitAddon && isVisible(container)) { try { fitAddon.fit(); } catch {} }
                 }, 40);
             });
             resizeObserver.observe(container);
@@ -104,13 +109,13 @@ window.openDevHubTerm = (function () {
         const entry = instances.get(elementId);
         if (!entry) return;
         lastActiveId = elementId;
-        if (entry.fitAddon) { try { entry.fitAddon.fit(); } catch {} }
+        if (entry.fitAddon && isVisible(entry.container)) { try { entry.fitAddon.fit(); } catch {} }
         if (entry.term) entry.term.focus();
     }
 
     function fitAll() {
         for (const entry of instances.values()) {
-            if (entry.fitAddon) {
+            if (entry.fitAddon && isVisible(entry.container)) {
                 try {
                     entry.fitAddon.fit();
                     sendResize(entry.ws, entry.term.cols, entry.term.rows);

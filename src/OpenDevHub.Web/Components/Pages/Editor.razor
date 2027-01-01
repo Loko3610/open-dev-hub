@@ -67,12 +67,56 @@
 </MudContainer>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
+    private bool _wasActive = true;
+    private bool _initialized;
+    private bool _needsLayout;
+    private string? _loadedWorkspaceId;
     private string _currentDir = "";
     private IReadOnlyList<WorkspaceEntry> _entries = [];
     private string? _openFilePath;
     private string? _status;
 
-    protected override void OnInitialized() => LoadEntries();
+    protected override void OnInitialized()
+    {
+        _loadedWorkspaceId = SessionState.ActiveWorkspace?.Id;
+        LoadEntries();
+        _initialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_initialized && IsActive)
+        {
+            var currentWsId = SessionState.ActiveWorkspace?.Id;
+            if (!string.Equals(currentWsId, _loadedWorkspaceId, StringComparison.Ordinal))
+            {
+                _loadedWorkspaceId = currentWsId;
+                _currentDir = "";
+                _openFilePath = null;
+                _status = null;
+                try { await JS.InvokeVoidAsync("openDevHubMonaco.dispose"); } catch { }
+                LoadEntries();
+            }
+            else if (!_wasActive)
+            {
+                if (!string.IsNullOrEmpty(_openFilePath))
+                    _needsLayout = true;
+                LoadEntries();
+            }
+        }
+        _wasActive = IsActive;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsActive && _needsLayout)
+        {
+            _needsLayout = false;
+            try { await JS.InvokeVoidAsync("openDevHubMonaco.layout"); } catch { }
+        }
+    }
 
     private void LoadEntries()
     {

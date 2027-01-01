@@ -520,7 +520,11 @@
 </div>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
     private const string GeneralWorkspaceId = "general";
+    private bool _wasActive = true;
+    private bool _initialized;
 
     private IReadOnlyList<AgentProfile> _profiles = [];
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
@@ -622,6 +626,23 @@
         {
             await CreateAndOpenSessionAsync(SessionState.ActiveWorkspace?.Id ?? GeneralWorkspaceId, SessionState.ActiveWorkspace);
         }
+        _initialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_initialized && IsActive && !_wasActive)
+        {
+            _profiles = (await AgentStore.ListProfilesAsync()).Where(p => p.Enabled).ToList();
+            _workspaces = await Workspaces.ListAsync();
+            _allSessions = await AgentStore.ListSessionsAsync();
+            if (_activeWorkspace is not null && !_workspaces.Any(w => w.Id == _activeWorkspace.Id))
+                _activeWorkspace = null;
+            if (!_isRunning)
+                _activity.SeedProfiles(_profiles);
+            await RefreshGitBranchAsync();
+        }
+        _wasActive = IsActive;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

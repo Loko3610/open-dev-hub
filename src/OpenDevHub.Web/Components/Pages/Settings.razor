@@ -414,6 +414,8 @@
 </div>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
     private string _activeTab = "agents";
     private string? _statusMessage;
     private bool _statusIsError;

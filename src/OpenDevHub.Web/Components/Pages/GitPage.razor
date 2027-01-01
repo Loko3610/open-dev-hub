@@ -252,6 +252,10 @@
 </div>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
+    private bool _wasActive = true;
+    private bool _initialized;
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private GitRepoStatus? _status;
     private IReadOnlyList<string> _branches = [];
@@ -281,6 +285,19 @@
         if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
             SessionState.SetActiveWorkspace(_workspaces[0]);
         await RefreshAsync();
+        _initialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_initialized && IsActive && !_wasActive)
+        {
+            _workspaces = await Workspaces.ListAsync();
+            if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
+                SessionState.SetActiveWorkspace(_workspaces[0]);
+            await RefreshAsync();
+        }
+        _wasActive = IsActive;
     }
 
     private async Task OnWorkspaceChanged(ChangeEventArgs e)

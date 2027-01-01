@@ -69,10 +69,16 @@ window.openDevHubMonaco = (function () {
         return '';
     }
 
+    function layout() {
+        if (editor) {
+            try { editor.layout(); } catch {}
+        }
+    }
+
     function dispose() {
         if (editor) { editor.dispose(); editor = null; }
         fallbackEl = null;
     }
 
-    return { openFile, getValue, dispose };
+    return { openFile, getValue, layout, dispose };
 })();

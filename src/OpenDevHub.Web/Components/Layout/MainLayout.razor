@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject WorkspaceRegistry Workspaces
 @inject MasterVaultService Vault
 @inject HubSessionState SessionState
@@ -40,13 +41,57 @@
 
     <main style="flex:1; min-height:0; display:flex; overflow-y:auto; overflow-x:hidden;">
         <div style="flex:1; min-width:0; min-height:100%; display:flex; flex-direction:column;">
-            @Body
+            @if (Vault.IsUnlocked && _activeTab is { } activeTab)
+            {
+                @if (_mountedTabs.Contains(HubMainTab.Chat))
+                {
+                    <div @key="@HubMainTab.Chat" style="@PaneStyle(HubMainTab.Chat, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.Chat IsActive="@(activeTab == HubMainTab.Chat)" />
+                    </div>
+                }
+                @if (_mountedTabs.Contains(HubMainTab.Git))
+                {
+                    <div @key="@HubMainTab.Git" style="@PaneStyle(HubMainTab.Git, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.GitPage IsActive="@(activeTab == HubMainTab.Git)" />
+                    </div>
+                }
+                @if (_mountedTabs.Contains(HubMainTab.Terminal))
+                {
+                    <div @key="@HubMainTab.Terminal" style="@PaneStyle(HubMainTab.Terminal, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.Terminal IsActive="@(activeTab == HubMainTab.Terminal)" />
+                    </div>
+                }
+                @if (_mountedTabs.Contains(HubMainTab.Editor))
+                {
+                    <div @key="@HubMainTab.Editor" style="@PaneStyle(HubMainTab.Editor, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.Editor IsActive="@(activeTab == HubMainTab.Editor)" />
+                    </div>
+                }
+                @if (_mountedTabs.Contains(HubMainTab.Desktop))
+                {
+                    <div @key="@HubMainTab.Desktop" style="@PaneStyle(HubMainTab.Desktop, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.Desktop IsActive="@(activeTab == HubMainTab.Desktop)" />
+                    </div>
+                }
+                @if (_mountedTabs.Contains(HubMainTab.Settings))
+                {
+                    <div @key="@HubMainTab.Settings" style="@PaneStyle(HubMainTab.Settings, activeTab)">
+                        <OpenDevHub.Web.Components.Pages.Settings IsActive="@(activeTab == HubMainTab.Settings)" />
+                    </div>
+                }
+            }
+            else
+            {
+                @Body
+            }
         </div>
     </main>
 </div>
 
 @code {
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
+    private readonly HashSet<HubMainTab> _mountedTabs = [];
+    private HubMainTab? _activeTab;
 
     private readonly MudTheme _theme = new()
     {
@@ -65,6 +110,12 @@
         }
     };
 
+    protected override void OnInitialized()
+    {
+        Navigation.LocationChanged += HandleLocationChanged;
+        SyncActiveTabFromUri();
+    }
+
     protected override async Task OnInitializedAsync()
     {
         if (!Vault.IsUnlocked)
@@ -76,5 +127,34 @@
         _workspaces = await Workspaces.ListAsync();
         if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
             SessionState.SetActiveWorkspace(_workspaces[0]);
+    }
+
+    protected override void OnParametersSet()
+    {
+        SyncActiveTabFromUri();
+    }
+
+    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        SyncActiveTabFromUri();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void SyncActiveTabFromUri()
+    {
+        var tab = HubSessionState.ResolveMainTab(Navigation.ToBaseRelativePath(Navigation.Uri));
+        _activeTab = tab;
+        if (tab is { } t)
+            _mountedTabs.Add(t);
+    }
+
+    private static string PaneStyle(HubMainTab tab, HubMainTab activeTab) =>
+        tab == activeTab
+            ? "flex:1; min-width:0; min-height:0; height:100%; display:flex; flex-direction:column;"
+            : "display:none;";
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= HandleLocationChanged;
     }
 }

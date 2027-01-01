@@ -47,10 +47,29 @@
 </MudContainer>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
+    private bool _wasActive = true;
+    private bool _initialized;
     private bool _kasmInstalled;
     private bool _androidInstalled;
 
     protected override async Task OnInitializedAsync()
+    {
+        await RefreshInstalledAsync();
+        _initialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_initialized && IsActive && !_wasActive && (!_kasmInstalled || !_androidInstalled))
+        {
+            await RefreshInstalledAsync();
+        }
+        _wasActive = IsActive;
+    }
+
+    private async Task RefreshInstalledAsync()
     {
         var kasm = await EnvManager.GetStatusAsync("kasmvnc");
         var android = await EnvManager.GetStatusAsync("android");

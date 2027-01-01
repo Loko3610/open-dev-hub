@@ -80,14 +80,22 @@
             <button type="button" class="odh-inline-select" @onclick="ClearFocusedAsync">Clear</button>
         </div>
 
-        <!-- Recursive Hyprland-style Tiled Pane Tree -->
+        <!-- Recursive Hyprland-style Tiled Pane Tree (all tabs kept alive; inactive tabs hidden) -->
         <div style="flex:1; min-height:0; padding:8px; display:flex;">
-            @RenderPaneNode(_activeTab.Root)
+            @foreach (var tab in _tabs)
+            {
+                var isCurrent = tab.Id == _activeTab.Id;
+                <div @key="tab.Id" style="@(isCurrent ? "flex:1; min-width:0; min-height:0; display:flex;" : "display:none;")">
+                    @RenderPaneNode(tab, tab.Root)
+                </div>
+            }
         </div>
     </section>
 </div>
 
 @code {
+    [Parameter] public bool IsActive { get; set; } = true;
+
     private enum SplitDirection { Row, Column }
 
     private sealed class PaneNode
@@ -114,6 +122,8 @@
     private int _paneCounter;
     private int _tabCounter;
     private bool _needsMount;
+    private bool _needsFit;
+    private bool _wasActive = true;
 
     protected override void OnInitialized()
     {
@@ -122,21 +132,38 @@
         _needsMount = true;
     }
 
+    protected override void OnParametersSet()
+    {
+        if (IsActive && !_wasActive)
+        {
+            _needsFit = true;
+        }
+        _wasActive = IsActive;
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!IsActive) return;
+
         if (firstRender || _needsMount)
         {
             _needsMount = false;
+            _needsFit = false;
             await MountActiveTabPanesAsync();
+        }
+        else if (_needsFit)
+        {
+            _needsFit = false;
+            await RefitAndFocusActiveTabAsync();
         }
     }
 
-    private RenderFragment RenderPaneNode(PaneNode node) => builder =>
+    private RenderFragment RenderPaneNode(TerminalTab tab, PaneNode node) => builder =>
     {
         if (node.IsLeaf)
         {
-            var isFocused = _activeTab.FocusedPaneId == node.Id;
-            var canClose = CountLeaves(_activeTab.Root) > 1;
+            var isFocused = tab.FocusedPaneId == node.Id;
+            var canClose = CountLeaves(tab.Root) > 1;
             var elemId = PaneElementId(node.Id);
 
             builder.OpenElement(0, "div");
@@ -207,8 +234,8 @@
             builder.OpenElement(40, "div");
             builder.SetKey(node.Id);
             builder.AddAttribute(41, "style", $"flex:1; min-width:0; min-height:0; display:flex; flex-direction:{dir}; gap:8px;");
-            builder.AddContent(42, RenderPaneNode(node.First!));
-            builder.AddContent(43, RenderPaneNode(node.Second!));
+            builder.AddContent(42, RenderPaneNode(tab, node.First!));
+            builder.AddContent(43, RenderPaneNode(tab, node.Second!));
             builder.CloseElement();
         }
     };
@@ -235,34 +262,33 @@
         };
     }
 
-    private async Task AddTabAsync()
+    private Task AddTabAsync()
     {
-        await DisconnectTabPanesAsync(_activeTab);
         var tab = CreateTab();
         _tabs.Add(tab);
         _activeTab = tab;
         _needsMount = true;
+        return Task.CompletedTask;
     }
 
-    private async Task SwitchTabAsync(TerminalTab tab)
+    private Task SwitchTabAsync(TerminalTab tab)
     {
-        if (tab.Id == _activeTab.Id) return;
-        await DisconnectTabPanesAsync(_activeTab);
+        if (tab.Id == _activeTab.Id) return Task.CompletedTask;
         _activeTab = tab;
-        _needsMount = true;
+        _needsFit = true;
+        return Task.CompletedTask;
     }
 
     private async Task CloseTabAsync(TerminalTab tab)
     {
         if (_tabs.Count <= 1) return;
-        if (tab.Id == _activeTab.Id)
-            await DisconnectTabPanesAsync(tab);
+        await DisconnectTabPanesAsync(tab);
 
         _tabs.Remove(tab);
         if (_activeTab.Id == tab.Id)
         {
             _activeTab = _tabs[0];
-            _needsMount = true;
+            _needsFit = true;
         }
     }
 
@@ -322,6 +348,11 @@
         {
             try { await JS.InvokeVoidAsync("openDevHubTerm.connect", PaneElementId(leaf.Id), leaf.SessionName); } catch { }
         }
+        await RefitAndFocusActiveTabAsync();
+    }
+
+    private async Task RefitAndFocusActiveTabAsync()
+    {
         try
         {
             await JS.InvokeVoidAsync("openDevHubTerm.fitAll");
