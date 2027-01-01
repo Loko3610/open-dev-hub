@@ -2,9 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/OpenDevHub.Environments/OpenDevHub.Environments.csproj" />
     <Project Path="src/OpenDevHub.Security/OpenDevHub.Security.csproj" />
+    <Project Path="src/OpenDevHub.Git/OpenDevHub.Git.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenDevHub.Environments.Tests/OpenDevHub.Environments.Tests.csproj" />
     <Project Path="tests/OpenDevHub.Security.Tests/OpenDevHub.Security.Tests.csproj" />
+    <Project Path="tests/OpenDevHub.Git.Tests/OpenDevHub.Git.Tests.csproj" />
   </Folder>
 </Solution>

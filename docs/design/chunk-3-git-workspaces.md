@@ -11,8 +11,12 @@ Let users connect one or more Git accounts directly in the UI, browse and clone 
 ## Locked Decisions (Do Not Re-Ask)
 
 - **No repo configured during Proxmox install**: All repo connections happen in the Hub UI after first login.
-- **Workspace storage**: Cloned repos live on the VM host under `~/workspaces/` (shared host toolchains + Docker Compose for backing services).
-- **Secrets**: Credentials come from Chunk 2's `ISecretStore` and are never persisted in plaintext inside `.git/config`.
+- **Git providers in v1**: **GitHub** (REST API v3) and **GitLab** (GitLab.com + self-hosted GitLab URLs), plus cloning any generic Git URL.
+- **Account model**: **One account per provider** for v1.
+- **Pull Requests / Merge Requests**: **Included in v1** (view open PRs/MRs and create new ones from the Hub).
+- **Workspace folder layout**: Grouped by owner at `~/workspaces/<owner>/<repo>` (prevents name collisions across orgs; sanitized against path traversal).
+- **Companion repos**: Workspaces support **linking companion repos** (e.g., frontend + backend repos worked on together).
+- **Secrets**: Credentials come from Chunk 2's `ISecretStore` and are injected in-memory via `GitCredentialInjector` (never persisted in `.git/config`).
 
 ---
 
@@ -56,11 +60,7 @@ When a repo is cloned or opened, inspect the repo root and surface a **Repo Setu
 
 ## Open Questions (Ask User Before Implementing)
 
-1. **Git providers in v1**: Which providers should be built in v1 beyond **Generic Git URL** — GitHub only first, or GitHub + GitLab + Gitea/Forgejo right away?
-2. **Multiple accounts per provider**: Do you need multiple accounts for the same provider (e.g., personal GitHub + work GitHub) with per-repo account mapping?
-3. **Pull Request / Issue workflows**: Should v1 include creating/viewing PRs from the UI, or stick to clone/branch/diff/commit/push first?
-4. **Workspace folder layout**: Should repos live flat in `~/workspaces/<repo>` or grouped by provider/org (`~/workspaces/<owner>/<repo>`) to avoid name collisions?
-5. **Multi-repo workspaces**: Do you often work with two related repos at once (like frontend + backend in `proxmox-dev-hub`), and should the UI allow linking companion repos to a workspace?
+*All Chunk 3 design questions are locked!*
 
 ---
 
