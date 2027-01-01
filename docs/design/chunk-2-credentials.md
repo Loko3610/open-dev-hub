@@ -10,8 +10,11 @@ Provide simple, secure **single-user authentication** for the Hub and an **encry
 
 ## Locked Decisions (Do Not Re-Ask)
 
-- **Single-user model**: One Hub login for the personal VM.
-- **Stack**: ASP.NET Core + Blazor Interactive Server, local SQLite storage (`~/.devhub/devhub.db`).
+- **Single-user model**: One Hub login for the personal VM, **password-only** for v1 (assumes WireGuard/private network).
+- **Session lifetime**: **30-day sliding cookie** with a **"Remember me"** toggle (browser-session cookie when unchecked).
+- **Vault unlock model**: **Master password unlock required after every VM reboot** — uses envelope encryption (PBKDF2-HMAC-SHA256 KEK wrapping a random 256-bit AES-GCM DEK). The DEK lives only in RAM while unlocked and is never written in plaintext to disk. Signing in with the Hub password unlocks the vault in memory.
+- **Git auth in v1**: **GitHub & GitLab OAuth Device Flow** (approve code in browser, no manual PATs), with configurable OAuth App Client IDs.
+- **Storage**: Local SQLite (`~/.open-dev-hub/vault.db`, `chmod 600`).
 - **Single-port security boundary**: Auth session protects Blazor SignalR circuits, HTTP endpoints, AND YARP reverse proxies (`/vnc/*`, `/android/*`).
 
 ---
@@ -51,13 +54,7 @@ Provide simple, secure **single-user authentication** for the Hub and an **encry
 
 ## Open Questions (Ask User Before Implementing)
 
-1. **Vault unlock on VM reboot**:
-   - Auto-unlock via local machine key (`~/.devhub/keys`, `chmod 700` — same trust boundary as `~/.ssh`, works unattended after reboot), **OR**
-   - Require entering a master vault unlock password in the UI after every VM reboot (extra protection if the VM disk image is stolen offline)?
-2. **Git auth methods for v1**: Which subset should be built first — PATs, GitHub/GitLab Device Flow, SSH key management, or all three?
-3. **2FA on Hub login**: Keep Hub login password-only for v1 (assuming WireGuard/private network), or include optional TOTP (authenticator app) 2FA in v1?
-4. **Session lifetime**: How long should a login cookie stay valid (e.g., 7 days, 30 days, or "Remember me" toggle)?
-5. **External OAuth App Client IDs**: For GitHub/GitLab Device Flow, do you want to register an official public OAuth App Client ID for the project (shipped as default) while allowing users to override it in settings?
+*All Chunk 2 design questions are locked! The only optional follow-up before release is registering a public GitHub/GitLab OAuth App Client ID if you want zero-config Device Flow defaults (users can always paste their own Client ID in settings).*
 
 ---
 

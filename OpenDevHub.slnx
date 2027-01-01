@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/OpenDevHub.Environments/OpenDevHub.Environments.csproj" />
+    <Project Path="src/OpenDevHub.Security/OpenDevHub.Security.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenDevHub.Environments.Tests/OpenDevHub.Environments.Tests.csproj" />
+    <Project Path="tests/OpenDevHub.Security.Tests/OpenDevHub.Security.Tests.csproj" />
   </Folder>
 </Solution>
