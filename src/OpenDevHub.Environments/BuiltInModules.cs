@@ -1,0 +1,179 @@
+namespace OpenDevHub.Environments;
+
+/// <summary>
+/// Built-in optional environment & toolchain recipes. Every module is opt-in and idempotent.
+/// </summary>
+public static class BuiltInModules
+{
+    public static IReadOnlyList<EnvironmentModuleDefinition> All { get; } =
+    [
+        new(
+            Id: "docker",
+            Name: "Docker Engine & Compose",
+            Description: "Run per-repo backing services (Postgres, SQL Server, Redis, etc.) via Docker Compose.",
+            Category: ModuleCategory.Infrastructure,
+            DetectCommand: "docker --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                sudo install -m 0755 -d /etc/apt/keyrings
+                curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+                sudo chmod a+r /etc/apt/keyrings/docker.gpg
+                echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin
+                sudo systemctl enable --now docker
+                sudo usermod -aG docker "$USER" || true
+                """),
+
+        new(
+            Id: "kasmvnc",
+            Name: "KasmVNC Desktop (XFCE)",
+            Description: "Loopback-only XFCE desktop (127.0.0.1:8444) proxied through the Hub at /vnc/.",
+            Category: ModuleCategory.DesktopMobile,
+            DetectCommand: "vncserver -version 2>&1 | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal dbus-x11
+                kasm_url="$(curl -fsSL https://api.github.com/repos/kasmtech/KasmVNC/releases/latest | jq -r '.assets[] | select(.name | test("noble_.*amd64\\.deb$")) | .browser_download_url' | head -n1)"
+                [[ -n "$kasm_url" ]] || { echo "Could not find KasmVNC Ubuntu Noble .deb asset." >&2; exit 1; }
+                curl -fsSL "$kasm_url" -o /tmp/kasmvnc.deb
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/kasmvnc.deb
+                rm -f /tmp/kasmvnc.deb
+                """),
+
+        new(
+            Id: "android",
+            Name: "Android SDK, AVD & ws-scrcpy",
+            Description: "Android command-line tools, emulator AVD, and loopback ws-scrcpy (127.0.0.1:8000).",
+            Category: ModuleCategory.DesktopMobile,
+            DetectCommand: "\"${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb\" --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip
+                export ANDROID_HOME="$HOME/Android/Sdk"
+                mkdir -p "$ANDROID_HOME/cmdline-tools"
+                if [[ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+                    curl -fL "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip" -o /tmp/cmdline-tools.zip
+                    unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+                    mv /tmp/cmdline-extract/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+                    rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-extract
+                fi
+                yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "platforms;android-35" "build-tools;35.0.0"
+                """),
+
+        new(
+            Id: "dotnet",
+            Name: ".NET SDK",
+            Description: "Install one or more .NET SDK channels side-by-side in ~/.dotnet for building .NET repos.",
+            Category: ModuleCategory.Runtime,
+            DetectCommand: "export PATH=\"$HOME/.dotnet:$PATH\"; dotnet --list-sdks 2>/dev/null | awk '{print $1}' | paste -sd ', ' -",
+            InstallScript: """
+                set -Eeuo pipefail
+                channel="${MODULE_VERSION:-10.0}"
+                curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+                bash /tmp/dotnet-install.sh --channel "$channel" --install-dir "$HOME/.dotnet"
+                rm -f /tmp/dotnet-install.sh
+                if ! grep -q 'DOTNET_ROOT' "$HOME/.bashrc"; then
+                    printf '\nexport DOTNET_ROOT="$HOME/.dotnet"\nexport PATH="$HOME/.local/bin:$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH"\n' >> "$HOME/.bashrc"
+                fi
+                """,
+            SupportsVersions: true,
+            DefaultVersion: "10.0"),
+
+        new(
+            Id: "node",
+            Name: "Node.js (fnm)",
+            Description: "Fast Node Manager (fnm) with multi-version Node.js support.",
+            Category: ModuleCategory.Runtime,
+            DetectCommand: "export PATH=\"$HOME/.local/share/fnm:$PATH\"; fnm current 2>/dev/null || node --version 2>/dev/null",
+            InstallScript: """
+                set -Eeuo pipefail
+                ver="${MODULE_VERSION:-lts-latest}"
+                if ! command -v fnm &>/dev/null && [[ ! -x "$HOME/.local/share/fnm/fnm" ]]; then
+                    curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell
+                fi
+                export PATH="$HOME/.local/share/fnm:$PATH"
+                fnm install "$ver"
+                fnm default "$ver"
+                """,
+            SupportsVersions: true,
+            DefaultVersion: "22"),
+
+        new(
+            Id: "python",
+            Name: "Python (uv)",
+            Description: "Fast Python version & virtual environment manager (uv).",
+            Category: ModuleCategory.Runtime,
+            DetectCommand: "export PATH=\"$HOME/.local/bin:$PATH\"; uv --version 2>/dev/null",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl -LsSf https://astral.sh/uv/install.sh | sh
+                if [[ -n "${MODULE_VERSION:-}" ]]; then
+                    "$HOME/.local/bin/uv" python install "$MODULE_VERSION"
+                fi
+                """,
+            SupportsVersions: true,
+            DefaultVersion: "3.13"),
+
+        new(
+            Id: "go",
+            Name: "Go",
+            Description: "Go compiler toolchain installed into /usr/local/go.",
+            Category: ModuleCategory.Runtime,
+            DetectCommand: "export PATH=\"/usr/local/go/bin:$PATH\"; go version 2>/dev/null",
+            InstallScript: """
+                set -Eeuo pipefail
+                ver="${MODULE_VERSION:-1.24.1}"
+                curl -fsSL "https://go.dev/dl/go${ver}.linux-amd64.tar.gz" -o /tmp/go.tar.gz
+                sudo rm -rf /usr/local/go
+                sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+                rm -f /tmp/go.tar.gz
+                if ! grep -q '/usr/local/go/bin' "$HOME/.bashrc"; then
+                    printf '\nexport PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"\n' >> "$HOME/.bashrc"
+                fi
+                """,
+            SupportsVersions: true,
+            DefaultVersion: "1.24.1"),
+
+        new(
+            Id: "rust",
+            Name: "Rust (rustup)",
+            Description: "Rust toolchain manager (rustup, cargo, rustc).",
+            Category: ModuleCategory.Runtime,
+            DetectCommand: "export PATH=\"$HOME/.cargo/bin:$PATH\"; rustc --version 2>/dev/null",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+                """),
+
+        new(
+            Id: "ollama",
+            Name: "Ollama (Local LLMs)",
+            Description: "Run local LLMs on 127.0.0.1:11434 for private/offline AI agent sessions.",
+            Category: ModuleCategory.AiTool,
+            DetectCommand: "ollama --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl -fsSL https://ollama.com/install.sh | sh
+                """),
+
+        new(
+            Id: "caddy",
+            Name: "Caddy HTTPS Proxy",
+            Description: "Automatic HTTPS reverse proxy in front of Open Dev Hub.",
+            Category: ModuleCategory.Infrastructure,
+            DetectCommand: "caddy version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends debian-keyring debian-archive-keyring apt-transport-https
+                curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+                curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y caddy
+                sudo systemctl enable --now caddy
+                """)
+    ];
+}
