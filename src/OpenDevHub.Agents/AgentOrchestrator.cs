@@ -31,6 +31,10 @@ public sealed partial class AgentOrchestrator
         string userPrompt,
         string? explicitAgentHandle = null,
         Func<ToolApprovalRequest, CancellationToken, Task<bool>>? approvalHandler = null,
+        AgentInteractionMode interactionMode = AgentInteractionMode.Chat,
+        string? modelOverride = null,
+        string? reasoningEffort = null,
+        ToolApprovalPolicy? permissionOverride = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var session = await _store.GetSessionAsync(sessionId, cancellationToken)
@@ -66,8 +70,22 @@ public sealed partial class AgentOrchestrator
                     continue;
                 }
 
+                var effectiveAgent = ApplyTurnOverrides(currentAgent, interactionMode, modelOverride, permissionOverride);
+                var effectiveReasoning = !string.IsNullOrWhiteSpace(reasoningEffort)
+                    ? reasoningEffort
+                    : currentAgent.DefaultReasoning
+                      ?? ProviderModelCatalog.GetCapabilities(currentAgent.DriverKind, currentAgent.CliPresetId).DefaultReasoning;
                 var history = await _store.GetMessagesAsync(sessionId, cancellationToken);
-                var turnCtx = new AgentTurnContext(session, currentAgent, workspacePath, prompt, history, profiles, approvalHandler);
+                var turnCtx = new AgentTurnContext(
+                    session,
+                    effectiveAgent,
+                    workspacePath,
+                    prompt,
+                    history,
+                    profiles,
+                    approvalHandler,
+                    interactionMode,
+                    effectiveReasoning);
 
                 var replyBuffer = new StringBuilder();
                 await foreach (var rawEvt in driver.RunTurnAsync(turnCtx, cancellationToken))
@@ -152,6 +170,27 @@ public sealed partial class AgentOrchestrator
         return sessionProfiles.FirstOrDefault(p => p.IsCoordinator)
             ?? sessionProfiles.FirstOrDefault()
             ?? profiles.FirstOrDefault();
+    }
+
+    private static AgentProfile ApplyTurnOverrides(
+        AgentProfile profile,
+        AgentInteractionMode mode,
+        string? modelOverride,
+        ToolApprovalPolicy? permissionOverride)
+    {
+        var policy = mode == AgentInteractionMode.Plan
+            ? ToolApprovalPolicy.ReadOnly
+            : permissionOverride ?? profile.ApprovalPolicy;
+
+        var model = !string.IsNullOrWhiteSpace(modelOverride) && profile.DriverKind != AgentDriverKind.CliWrapper
+            ? modelOverride.Trim()
+            : profile.ModelOrCommand;
+
+        var systemPrompt = mode == AgentInteractionMode.Plan
+            ? $"{profile.SystemPrompt}\n[PLAN MODE] Inspect the codebase read-only and output a clear step-by-step plan. Do NOT modify files or run mutating commands.".Trim()
+            : profile.SystemPrompt;
+
+        return profile with { ModelOrCommand = model, ApprovalPolicy = policy, SystemPrompt = systemPrompt };
     }
 
     [GeneratedRegex(@"^\s*@([A-Za-z0-9_-]+)\b")]

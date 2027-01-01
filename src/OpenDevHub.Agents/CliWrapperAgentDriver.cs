@@ -18,9 +18,9 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var preset = CliAgentPresets.Find(context.Agent.CliPresetId);
-        var command = !string.IsNullOrWhiteSpace(context.Agent.ModelOrCommand)
-            ? context.Agent.ModelOrCommand
-            : preset?.Command ?? "";
+        var command = !string.IsNullOrWhiteSpace(preset?.Command)
+            ? preset.Command
+            : context.Agent.ModelOrCommand;
 
         if (string.IsNullOrWhiteSpace(command))
         {

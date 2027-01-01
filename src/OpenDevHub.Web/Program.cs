@@ -53,8 +53,10 @@ builder.Services.AddHttpClient<AnthropicAgentDriver>();
 builder.Services.AddSingleton<IAgentDriver>(sp => sp.GetRequiredService<AnthropicAgentDriver>());
 builder.Services.AddSingleton<AgentOrchestrator>();
 
-// App UI state
+// App UI state & PTY terminal
 builder.Services.AddScoped<HubSessionState>();
+builder.Services.AddSingleton<PtyTerminalService>();
+builder.Services.AddSingleton<ProviderUsageCache>();
 
 // Chunk 5: Authenticated YARP Reverse Proxy (/vnc/* and /android/* only)
 builder.Services.AddReverseProxy()
@@ -81,6 +83,7 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseStaticFiles();
+app.UseWebSockets();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -125,6 +128,22 @@ app.MapPost("/auth/lock", async (HttpContext http, MasterVaultService vault) =>
     return Results.Redirect("/login");
 }).RequireAuthorization()
   .DisableAntiforgery();
+
+app.Map("/ws/terminal", async (HttpContext ctx, PtyTerminalService pty, WorkspaceRegistry workspaces) =>
+{
+    if (!ctx.WebSockets.IsWebSocketRequest)
+    {
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+
+    var session = ctx.Request.Query["session"].FirstOrDefault() ?? "odh-main";
+    var list = await workspaces.ListAsync(ctx.RequestAborted);
+    var cwd = list.FirstOrDefault()?.LocalPath ?? workspaces.WorkspacesRoot;
+
+    using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+    await pty.HandleWebSocketAsync(ws, cwd, session, ctx.RequestAborted);
+}).RequireAuthorization();
 
 app.MapReverseProxy();
 

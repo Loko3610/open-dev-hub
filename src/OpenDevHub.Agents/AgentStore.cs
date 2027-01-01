@@ -22,9 +22,9 @@ public sealed class AgentStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO AgentProfiles
-                (Id, Handle, Name, DriverKind, ModelOrCommand, CredentialSecretId, EndpointUrl, CliPresetId, CliArgsTemplate, SystemPrompt, ApprovalPolicy, IsCoordinator, Enabled)
+                (Id, Handle, Name, DriverKind, ModelOrCommand, CredentialSecretId, EndpointUrl, CliPresetId, CliArgsTemplate, SystemPrompt, ApprovalPolicy, IsCoordinator, Enabled, DefaultReasoning)
             VALUES
-                ($id, $handle, $name, $driver, $model, $cred, $endpoint, $preset, $args, $sys, $approval, $coord, $enabled)
+                ($id, $handle, $name, $driver, $model, $cred, $endpoint, $preset, $args, $sys, $approval, $coord, $enabled, $reason)
             ON CONFLICT(Id) DO UPDATE SET
                 Handle = excluded.Handle,
                 Name = excluded.Name,
@@ -37,7 +37,8 @@ public sealed class AgentStore
                 SystemPrompt = excluded.SystemPrompt,
                 ApprovalPolicy = excluded.ApprovalPolicy,
                 IsCoordinator = excluded.IsCoordinator,
-                Enabled = excluded.Enabled;
+                Enabled = excluded.Enabled,
+                DefaultReasoning = excluded.DefaultReasoning;
             """;
         cmd.Parameters.AddWithValue("$id", profile.Id);
         cmd.Parameters.AddWithValue("$handle", profile.Handle.TrimStart('@').ToLowerInvariant());
@@ -52,6 +53,7 @@ public sealed class AgentStore
         cmd.Parameters.AddWithValue("$approval", profile.ApprovalPolicy.ToString());
         cmd.Parameters.AddWithValue("$coord", profile.IsCoordinator ? 1 : 0);
         cmd.Parameters.AddWithValue("$enabled", profile.Enabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$reason", (object?)profile.DefaultReasoning ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -59,7 +61,7 @@ public sealed class AgentStore
     {
         await using var conn = await OpenAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Handle, Name, DriverKind, ModelOrCommand, CredentialSecretId, EndpointUrl, CliPresetId, CliArgsTemplate, SystemPrompt, ApprovalPolicy, IsCoordinator, Enabled FROM AgentProfiles ORDER BY Name;";
+        cmd.CommandText = "SELECT Id, Handle, Name, DriverKind, ModelOrCommand, CredentialSecretId, EndpointUrl, CliPresetId, CliArgsTemplate, SystemPrompt, ApprovalPolicy, IsCoordinator, Enabled, DefaultReasoning FROM AgentProfiles ORDER BY Name;";
 
         var list = new List<AgentProfile>();
         await using var r = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -78,7 +80,8 @@ public sealed class AgentStore
                 SystemPrompt: r.IsDBNull(9) ? null : r.GetString(9),
                 ApprovalPolicy: Enum.Parse<ToolApprovalPolicy>(r.GetString(10)),
                 IsCoordinator: r.GetInt32(11) == 1,
-                Enabled: r.GetInt32(12) == 1));
+                Enabled: r.GetInt32(12) == 1,
+                DefaultReasoning: r.IsDBNull(13) ? null : r.GetString(13)));
         }
         return list;
     }
@@ -132,6 +135,99 @@ public sealed class AgentStore
             r.IsDBNull(4) ? null : r.GetString(4),
             DateTimeOffset.Parse(r.GetString(5)),
             DateTimeOffset.Parse(r.GetString(6)));
+    }
+
+    public async Task<IReadOnlyList<AgentSession>> ListSessionsAsync(
+        string? workspaceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = workspaceId is null
+            ? "SELECT Id, WorkspaceId, Title, ParticipantsJson, ExternalSessionId, CreatedAt, UpdatedAt FROM AgentSessions ORDER BY UpdatedAt DESC;"
+            : "SELECT Id, WorkspaceId, Title, ParticipantsJson, ExternalSessionId, CreatedAt, UpdatedAt FROM AgentSessions WHERE WorkspaceId = $ws ORDER BY UpdatedAt DESC;";
+
+        if (workspaceId is not null)
+            cmd.Parameters.AddWithValue("$ws", workspaceId);
+
+        var list = new List<AgentSession>();
+        await using var r = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await r.ReadAsync(cancellationToken))
+        {
+            var parts = JsonSerializer.Deserialize<List<string>>(r.GetString(3)) ?? [];
+            list.Add(new AgentSession(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2),
+                parts,
+                r.IsDBNull(4) ? null : r.GetString(4),
+                DateTimeOffset.Parse(r.GetString(5)),
+                DateTimeOffset.Parse(r.GetString(6))));
+        }
+        return list;
+    }
+
+    public async Task RecordUsageAsync(
+        string providerKey,
+        string model,
+        long inputTokens,
+        long outputTokens,
+        decimal estimatedCostUsd = 0m,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO UsageLogs (Id, ProviderKey, Model, InputTokens, OutputTokens, EstimatedCostUsd, CreatedAt)
+            VALUES ($id, $provider, $model, $inTok, $outTok, $cost, $now);
+            """;
+        cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+        cmd.Parameters.AddWithValue("$provider", providerKey.Trim().ToLowerInvariant());
+        cmd.Parameters.AddWithValue("$model", model);
+        cmd.Parameters.AddWithValue("$inTok", inputTokens);
+        cmd.Parameters.AddWithValue("$outTok", outputTokens);
+        cmd.Parameters.AddWithValue("$cost", (double)estimatedCostUsd);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ProviderUsageSummary>> GetProviderUsageSummariesAsync(
+        DateTimeOffset? since = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = since is null
+            ? """
+              SELECT ProviderKey, SUM(InputTokens), SUM(OutputTokens), COUNT(*), SUM(EstimatedCostUsd), MAX(CreatedAt)
+              FROM UsageLogs
+              GROUP BY ProviderKey
+              ORDER BY MAX(CreatedAt) DESC;
+              """
+            : """
+              SELECT ProviderKey, SUM(InputTokens), SUM(OutputTokens), COUNT(*), SUM(EstimatedCostUsd), MAX(CreatedAt)
+              FROM UsageLogs
+              WHERE CreatedAt >= $since
+              GROUP BY ProviderKey
+              ORDER BY MAX(CreatedAt) DESC;
+              """;
+
+        if (since is not null)
+            cmd.Parameters.AddWithValue("$since", since.Value.ToString("O"));
+
+        var list = new List<ProviderUsageSummary>();
+        await using var r = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await r.ReadAsync(cancellationToken))
+        {
+            list.Add(new ProviderUsageSummary(
+                ProviderKey: r.GetString(0),
+                InputTokens: r.GetInt64(1),
+                OutputTokens: r.GetInt64(2),
+                RequestCount: r.GetInt32(3),
+                EstimatedCostUsd: Convert.ToDecimal(r.GetDouble(4)),
+                LastUsedAt: r.IsDBNull(5) ? null : DateTimeOffset.Parse(r.GetString(5))));
+        }
+        return list;
     }
 
     public async Task<AgentMessage> AppendMessageAsync(
@@ -210,7 +306,8 @@ public sealed class AgentStore
                 SystemPrompt TEXT NULL,
                 ApprovalPolicy TEXT NOT NULL,
                 IsCoordinator INTEGER NOT NULL DEFAULT 0,
-                Enabled INTEGER NOT NULL DEFAULT 1
+                Enabled INTEGER NOT NULL DEFAULT 1,
+                DefaultReasoning TEXT NULL
             );
 
             CREATE TABLE IF NOT EXISTS AgentSessions (
@@ -233,6 +330,17 @@ public sealed class AgentStore
                 CreatedAt TEXT NOT NULL,
                 FOREIGN KEY (SessionId) REFERENCES AgentSessions(Id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS UsageLogs (
+                Id TEXT PRIMARY KEY,
+                ProviderKey TEXT NOT NULL,
+                Model TEXT NOT NULL,
+                InputTokens INTEGER NOT NULL,
+                OutputTokens INTEGER NOT NULL,
+                EstimatedCostUsd REAL NOT NULL DEFAULT 0,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_UsageLogs_Provider_Created ON UsageLogs (ProviderKey, CreatedAt);
             """;
         cmd.ExecuteNonQuery();
     }

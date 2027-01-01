@@ -1,0 +1,103 @@
+@page "/terminal"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject HubSessionState SessionState
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
+    <MudPaper Class="pa-2 d-flex align-center gap-2 flex-wrap" Elevation="1">
+        @foreach (var tab in _tabs)
+        {
+            <MudButton Size="Size.Small"
+                       Variant="@(tab == _activeTab ? Variant.Filled : Variant.Outlined)"
+                       Color="@(tab == _activeTab ? Color.Primary : Color.Default)"
+                       OnClick="@(() => SwitchTabAsync(tab))">
+                @tab
+            </MudButton>
+        }
+        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddTabAsync">New Tab</MudButton>
+        <MudSpacer />
+        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">
+            @(SessionState.ActiveWorkspace?.LocalPath ?? "~/workspaces")
+        </MudChip>
+    </MudPaper>
+
+    <MudPaper Elevation="1" Class="pa-3" Style="flex:1; min-height:0; background:#0b0d12; display:flex; flex-direction:column;">
+        <pre id="odh-term-output"
+             style="flex:1; margin:0; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; color:#e6e9f2; white-space:pre-wrap;"></pre>
+
+        <div class="d-flex gap-2 mt-2 align-center">
+            <MudTextField @bind-Value="_commandLine" Placeholder="Type command and press Enter..."
+                          Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true"
+                          OnKeyDown="OnCommandKeyDownAsync" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SendCommandAsync">Run</MudButton>
+        </div>
+    </MudPaper>
+
+    <MudPaper Class="pa-2 d-flex align-center gap-2 flex-wrap" Elevation="1">
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\u0003"))">Ctrl+C</MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\t"))">Tab</MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendRawAsync("\u001b"))">Esc</MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="ClearAsync">Clear</MudButton>
+        <MudSpacer />
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SendRawAsync("dotnet test\n"))">dotnet test</MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SendRawAsync("git status -sb\n"))">git status</MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Secondary" OnClick="@(() => SendRawAsync("docker compose ps\n"))">docker ps</MudButton>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private readonly List<string> _tabs = ["bash-1"];
+    private string _activeTab = "bash-1";
+    private string _commandLine = "";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await ConnectCurrentTabAsync();
+    }
+
+    private async Task SwitchTabAsync(string tab)
+    {
+        _activeTab = tab;
+        await ClearAsync();
+        await ConnectCurrentTabAsync();
+    }
+
+    private async Task AddTabAsync()
+    {
+        var next = $"bash-{_tabs.Count + 1}";
+        _tabs.Add(next);
+        await SwitchTabAsync(next);
+    }
+
+    private Task ConnectCurrentTabAsync()
+    {
+        var prefix = SessionState.ActiveWorkspace?.Name ?? "hub";
+        return JS.InvokeVoidAsync("openDevHubTerm.connect", "odh-term-output", $"odh-{prefix}-{_activeTab}").AsTask();
+    }
+
+    private async Task OnCommandKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SendCommandAsync();
+    }
+
+    private async Task SendCommandAsync()
+    {
+        var line = _commandLine;
+        _commandLine = "";
+        await SendRawAsync(line + "\n");
+    }
+
+    private Task SendRawAsync(string text) =>
+        JS.InvokeVoidAsync("openDevHubTerm.send", text).AsTask();
+
+    private Task ClearAsync() =>
+        JS.InvokeVoidAsync("openDevHubTerm.clear", "odh-term-output").AsTask();
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("openDevHubTerm.disconnect"); } catch { /* circuit may be closed */ }
+    }
+}

@@ -15,6 +15,19 @@ public enum ToolApprovalPolicy
     ReadOnly
 }
 
+public enum AgentInteractionMode
+{
+    Chat,
+    Plan
+}
+
+public enum ReasoningEffort
+{
+    Low,
+    Medium,
+    High
+}
+
 public sealed record AgentProfile(
     string Id,
     string Handle,
@@ -28,7 +41,8 @@ public sealed record AgentProfile(
     string? SystemPrompt = null,
     ToolApprovalPolicy ApprovalPolicy = ToolApprovalPolicy.AskOnWriteAndShell,
     bool IsCoordinator = false,
-    bool Enabled = true);
+    bool Enabled = true,
+    string? DefaultReasoning = null);
 
 public sealed record AgentSession(
     string Id,
@@ -38,6 +52,24 @@ public sealed record AgentSession(
     string? ExternalSessionId,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt);
+
+public enum ProviderBillingMode
+{
+    SubscriptionQuota,
+    ApiPayAsYouGo,
+    LocalFree
+}
+
+public sealed record ProviderUsageSummary(
+    string ProviderKey,
+    long InputTokens,
+    long OutputTokens,
+    int RequestCount,
+    decimal EstimatedCostUsd,
+    DateTimeOffset? LastUsedAt,
+    ProviderBillingMode BillingMode = ProviderBillingMode.ApiPayAsYouGo,
+    double? QuotaPercentUsed = null,
+    DateTimeOffset? QuotaResetsAt = null);
 
 public sealed record AgentMessage(
     string Id,
@@ -82,7 +114,9 @@ public sealed record AgentTurnContext(
     string Prompt,
     IReadOnlyList<AgentMessage> History,
     IReadOnlyList<AgentProfile> AvailableAgents,
-    Func<ToolApprovalRequest, CancellationToken, Task<bool>>? ApprovalHandler = null);
+    Func<ToolApprovalRequest, CancellationToken, Task<bool>>? ApprovalHandler = null,
+    AgentInteractionMode InteractionMode = AgentInteractionMode.Chat,
+    string ReasoningEffort = "Medium");
 
 public interface IAgentDriver
 {

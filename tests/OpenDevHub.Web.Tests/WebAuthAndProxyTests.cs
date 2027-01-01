@@ -29,6 +29,7 @@ public sealed class WebAuthAndProxyTests : IDisposable
     [Theory]
     [InlineData("/vnc/")]
     [InlineData("/android/")]
+    [InlineData("/ws/terminal?session=test")]
     public async Task YarpProxyRoutes_RequireAuthentication(string route)
     {
         await using var factory = CreateFactory();
@@ -85,6 +86,15 @@ public sealed class WebAuthAndProxyTests : IDisposable
         var sub = Assert.Single(coder.Subagents);
         Assert.Equal("reviewer", sub.Handle);
         Assert.Equal("Running run_shell", sub.CurrentProcess);
+    }
+
+    [Fact]
+    public void PtyTerminalService_SanitizesSessionNamesAgainstShellInjection()
+    {
+        var safe = OpenDevHub.Web.Services.PtyTerminalService.SanitizeSessionName("my-repo; rm -rf /");
+        Assert.DoesNotContain(";", safe);
+        Assert.DoesNotContain(" ", safe);
+        Assert.DoesNotContain("/", safe);
     }
 
     private static WebApplicationFactory<Program> CreateFactory() =>

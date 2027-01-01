@@ -156,6 +156,59 @@ public sealed class AgentModuleTests : IDisposable
         Assert.True(savedMessages.Count >= 4);
     }
 
+    [Fact]
+    public async Task AgentOrchestrator_PlanMode_ForcesReadOnlyPolicy()
+    {
+        var dbPath = Path.Combine(_tempDir, "plan-mode.db");
+        var store = new AgentStore(dbPath);
+        await store.SaveProfileAsync(new AgentProfile("c1", "coder", "Coder", AgentDriverKind.OpenAiCompatible, "gpt-5", ApprovalPolicy: ToolApprovalPolicy.AutoApprove));
+        var session = await store.CreateSessionAsync("ws1", "Plan Test", ["coder"]);
+
+        ToolApprovalPolicy? observedPolicy = null;
+        string? observedSystemPrompt = null;
+        var inspectorDriver = new DelegateDriver(ctx =>
+        {
+            observedPolicy = ctx.Agent.ApprovalPolicy;
+            observedSystemPrompt = ctx.Agent.SystemPrompt;
+            return [new AgentEvent(AgentEventKind.Completed, ctx.Agent.Handle)];
+        });
+
+        var orchestrator = new AgentOrchestrator(store, [inspectorDriver]);
+        await foreach (var _ in orchestrator.SendUserMessageAsync(session.Id, _tempDir, "Plan auth refactor", interactionMode: AgentInteractionMode.Plan)) { }
+
+        Assert.Equal(ToolApprovalPolicy.ReadOnly, observedPolicy);
+        Assert.Contains("[PLAN MODE]", observedSystemPrompt);
+    }
+
+    [Fact]
+    public async Task AgentStore_GroupsSessionsByGeneralAndProject_AndAggregatesProviderUsage()
+    {
+        var dbPath = Path.Combine(_tempDir, "usage-sessions.db");
+        var store = new AgentStore(dbPath);
+
+        await store.CreateSessionAsync("general", "Quick scratch question", ["coder"]);
+        await store.CreateSessionAsync("loko3610/open-dev-hub", "Refactor auth", ["coder", "reviewer"]);
+        await store.CreateSessionAsync("loko3610/open-dev-hub", "Add PTY", ["coder"]);
+
+        var allSessions = await store.ListSessionsAsync();
+        Assert.Equal(3, allSessions.Count);
+        Assert.Single(await store.ListSessionsAsync("general"));
+        Assert.Equal(2, (await store.ListSessionsAsync("loko3610/open-dev-hub")).Count);
+
+        await store.RecordUsageAsync("anthropic", "claude-sonnet-4-5", 1200, 400, 0.012m);
+        await store.RecordUsageAsync("anthropic", "claude-sonnet-4-5", 800, 200, 0.008m);
+        await store.RecordUsageAsync("ollama", "qwen2.5-coder:14b", 3000, 900, 0m);
+
+        var summaries = await store.GetProviderUsageSummariesAsync();
+        Assert.Equal(2, summaries.Count);
+
+        var anthropic = summaries.Single(s => s.ProviderKey == "anthropic");
+        Assert.Equal(2000, anthropic.InputTokens);
+        Assert.Equal(600, anthropic.OutputTokens);
+        Assert.Equal(2, anthropic.RequestCount);
+        Assert.Equal(0.020m, anthropic.EstimatedCostUsd);
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
