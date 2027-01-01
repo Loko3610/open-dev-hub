@@ -6,257 +6,314 @@
 @inject ProviderUsageCache UsageCache
 @inject HubSessionState SessionState
 
-<div style="height:100%; display:flex; min-height:0;">
-    <!-- Left Sessions Sidebar: General (No Folder) + Grouped Project Workspaces -->
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+    <!-- Left Sidebar: + New Conversation, Grouped Sessions, Instant Usage, Bottom Settings -->
     @if (_showSessionsPanel)
     {
-        <MudPaper Elevation="1" Style="width:255px; flex-shrink:0; border-right:1px solid #2e3446; display:flex; flex-direction:column; border-radius:0;">
-            <div class="pa-3 d-flex align-center justify-space-between" style="border-bottom:1px solid #2e3446;">
-                <MudText Typo="Typo.subtitle2" Style="font-weight:600;">Sessions</MudText>
-                <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" title="New General Session"
-                               OnClick="@(() => CreateAndOpenSessionAsync(GeneralWorkspaceId, null))" />
-            </div>
+        <aside class="odh-sidebar">
+            <button class="odh-new-btn" @onclick="@(() => CreateAndOpenSessionAsync(_activeWorkspace?.Id ?? GeneralWorkspaceId, _activeWorkspace))">
+                <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
+                <span>New Conversation</span>
+            </button>
 
-            <div class="pa-2" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
+            <div style="flex:1; overflow-y:auto; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
                 <!-- General (No Folder) -->
                 <div>
-                    <div class="d-flex align-center justify-space-between px-2 py-1">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600;">
-                            General (No Folder)
-                        </MudText>
-                        <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small"
-                                       OnClick="@(() => CreateAndOpenSessionAsync(GeneralWorkspaceId, null))" />
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 6px 4px; font-size:11px; color:#5e5e69; font-weight:600;">
+                        <span>General</span>
+                        <button style="background:none;border:none;color:#5e5e69;cursor:pointer;" title="New general chat"
+                                @onclick="@(() => CreateAndOpenSessionAsync(GeneralWorkspaceId, null))">+</button>
                     </div>
                     @foreach (var s in SessionsFor(GeneralWorkspaceId))
                     {
-                        <div class="pa-2 rounded mb-1"
-                             style="cursor:pointer; font-size:13px; background:@(_session?.Id == s.Id ? "#232734" : "transparent");"
+                        <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                              @onclick="@(() => OpenSessionAsync(s, null))">
-                            <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@s.Title</div>
-                            <div style="font-size:11px; color:#939bb0;">@s.UpdatedAt.ToLocalTime().ToString("MMM d, HH:mm")</div>
+                            <span class="odh-session-title">@s.Title</span>
+                            <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
                         </div>
                     }
                 </div>
 
-                <!-- Project Workspaces with Folders -->
+                <!-- Project Workspaces -->
                 @foreach (var ws in _workspaces)
                 {
                     <div>
-                        <div class="d-flex align-center justify-space-between px-2 py-1">
-                            <div style="min-width:0;">
-                                <MudText Typo="Typo.caption" Color="Color.Primary" Style="font-weight:600; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                    📁 @ws.Owner / @ws.Name
-                                </MudText>
-                            </div>
-                            <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small"
-                                           OnClick="@(() => CreateAndOpenSessionAsync(ws.Id, ws))" />
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 6px 4px; font-size:11.5px; color:#8b8b96; font-weight:500;">
+                            <span style="display:inline-flex; align-items:center; gap:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:14px;" />
+                                @ws.Name
+                            </span>
+                            <button style="background:none;border:none;color:#5e5e69;cursor:pointer;" title="New project session"
+                                    @onclick="@(() => CreateAndOpenSessionAsync(ws.Id, ws))">+</button>
                         </div>
                         @foreach (var s in SessionsFor(ws.Id))
                         {
-                            <div class="pa-2 pl-4 rounded mb-1"
-                                 style="cursor:pointer; font-size:13px; background:@(_session?.Id == s.Id ? "#232734" : "transparent");"
+                            <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                                  @onclick="@(() => OpenSessionAsync(s, ws))">
-                                <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@s.Title</div>
-                                <div style="font-size:11px; color:#939bb0;">@s.UpdatedAt.ToLocalTime().ToString("MMM d, HH:mm")</div>
+                                <span class="odh-session-title">@s.Title</span>
+                                <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
                             </div>
                         }
                     </div>
                 }
             </div>
 
-            <!-- Instant Provider Usage Summary (0ms from cache) -->
-            <div class="pa-3" style="border-top:1px solid #2e3446; background:#12141a;">
-                <MudText Typo="Typo.caption" Color="Color.Secondary" Style="text-transform:uppercase; font-weight:600; display:block;" Class="mb-1">
-                    Provider Usage
-                </MudText>
-                @if (UsageCache.Current.Count == 0)
-                {
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">No usage recorded yet</MudText>
-                }
-                else
-                {
+            <!-- Instant Provider Usage (Subscription % / API $ / Local) -->
+            @if (UsageCache.Current.Count > 0)
+            {
+                <div style="border-top:1px solid #1e1e24; padding:10px 4px 8px; display:flex; flex-direction:column; gap:6px;">
+                    <div style="font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:#5e5e69; font-weight:600;">Usage</div>
                     @foreach (var u in UsageCache.Current)
                     {
-                        <div class="mb-2">
-                            <div class="d-flex align-center justify-space-between" style="font-size:11.5px;">
-                                <span><strong>@u.ProviderKey</strong></span>
-                                <span style="font-family:monospace; color:#2dd4bf;">
-                                    @FormatUsageLabel(u)
-                                </span>
+                        <div>
+                            <div style="display:flex; justify-content:space-between; font-size:11px; color:#b8b8c2;">
+                                <span>@u.ProviderKey</span>
+                                <span style="font-family:monospace; color:#8b8b96;">@FormatUsageLabel(u)</span>
                             </div>
                             @if (u.BillingMode == ProviderBillingMode.SubscriptionQuota && u.QuotaPercentUsed is { } pct)
                             {
-                                <MudProgressLinear Value="@pct" Size="Size.Small" Rounded="true" Class="mt-1"
-                                                   Color="@(pct >= 90 ? Color.Error : pct >= 75 ? Color.Warning : Color.Secondary)" />
+                                <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:3px; overflow:hidden;">
+                                    <div style="height:100%; width:@($"{pct:0}%"); background:@(pct >= 90 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "#2dd4bf");"></div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <div style="border-top:1px solid #1e1e24; padding-top:8px; display:flex; align-items:center; justify-content:space-between;">
+                <a href="/settings" style="color:#b8c6d8; text-decoration:none; font-size:12.5px; display:flex; align-items:center; gap:6px; padding:5px 6px; border-radius:7px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:15px;" />
+                    <span>Settings</span>
+                </a>
+                <button style="background:none;border:none;color:#8a9bb0;cursor:pointer;font-size:12px;" title="Toggle Running Agents Panel"
+                        @onclick="@(() => _showActivityPanel = !_showActivityPanel)">
+                    @(_showActivityPanel ? "Hide Agents" : "Agents")
+                </button>
+            </div>
+        </aside>
+    }
+
+    <!-- Center Recessed Pure-Obsidian Canvas -->
+    <section class="odh-canvas-frame">
+        @if (_timeline.Count == 0)
+        {
+            <!-- Clean Workspace-First Empty State -->
+            <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px;">
+                <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.1em; color:#10b981; font-weight:600; margin-bottom:8px;">
+                    @(_activeWorkspace is null ? "General Workspace" : $"{_activeWorkspace.Owner} / {_activeWorkspace.Name}")
+                </div>
+                <h1 style="font-size:23px; font-weight:600; letter-spacing:-0.02em; color:#eef3f8; margin:0 0 8px;">
+                    Start a multi-agent session
+                </h1>
+                <p style="font-size:13px; color:#8a9bb0; margin:0 0 24px;">
+                    Pick an agent, model, and reasoning level below — or switch to Plan mode for read-only blueprints.
+                </p>
+
+                <div class="odh-starter-grid">
+                    <div class="odh-starter-card" @onclick="@(() => ApplyStarter("Inspect this repository and summarize the architecture"))">
+                        <div style="font-size:12.5px; font-weight:600; color:#eef3f8; margin-bottom:4px;">Explore Codebase</div>
+                        <div style="font-size:12px; color:#8a9bb0;">Map key modules, services, and entrypoints</div>
+                    </div>
+                    <div class="odh-starter-card" @onclick="@(() => ApplyStarter("Plan a new feature before editing any files", AgentInteractionMode.Plan))">
+                        <div style="font-size:12.5px; font-weight:600; color:#6ee7b7; margin-bottom:4px;">Plan a Feature</div>
+                        <div style="font-size:12px; color:#8a9bb0;">Read-only blueprint before touching files</div>
+                    </div>
+                    <div class="odh-starter-card" @onclick="@(() => ApplyStarter("Review my current git diff and run the test suite"))">
+                        <div style="font-size:12.5px; font-weight:600; color:#38bdf8; margin-bottom:4px;">Audit Diff &amp; Tests</div>
+                        <div style="font-size:12px; color:#8a9bb0;">Check edge cases and verify the test suite</div>
+                    </div>
+                </div>
+            </div>
+        }
+        else
+        {
+            <!-- Clean Conversation Thread -->
+            <div style="flex:1; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
+                <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
+                    @foreach (var item in _timeline)
+                    {
+                        @if (item.Kind == AgentEventKind.AgentHandoff)
+                        {
+                            <div style="align-self:center; font-size:11.5px; color:#2dd4bf; background:rgba(45,212,191,0.08); border:1px solid rgba(45,212,191,0.28); padding:3px 11px; border-radius:999px;">
+                                ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle: @item.Text
+                            </div>
+                        }
+                        else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
+                        {
+                            <div style="background:#111114; border:1px solid #222229; border-radius:8px; padding:8px 11px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#b8b8c2;">
+                                <strong style="color:#f2f2f5;">[@item.AgentHandle] @item.ToolName</strong>: @(item.Text ?? item.ToolInput)
+                            </div>
+                        }
+                        else if (item.AgentHandle == "user")
+                        {
+                            <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; white-space:pre-wrap;">
+                                @item.Text
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; white-space:pre-wrap;">
+                                <div style="font-size:11.5px; color:#8b8b96; margin-bottom:4px;">✦ @@@item.AgentHandle</div>
+                                @item.Text
+                            </div>
+                        }
+                    }
+
+                    @if (_pendingApproval is not null)
+                    {
+                        <div style="background:rgba(245,158,11,0.07); border:1px solid rgba(245,158,11,0.4); border-radius:12px; padding:12px 14px;">
+                            <div style="font-size:12.5px; font-weight:600; color:#fcd34d; margin-bottom:6px;">Approval Required (@@@_pendingApproval.AgentHandle)</div>
+                            <code style="display:block; background:#070708; padding:8px 10px; border-radius:8px; font-size:12px; margin-bottom:10px;">@_pendingApproval.ToolName: @_pendingApproval.Summary</code>
+                            <div style="display:flex; gap:8px;">
+                                <button style="background:#f2f2f5; color:#09090b; border:none; border-radius:7px; padding:5px 12px; font-size:12px; font-weight:600; cursor:pointer;"
+                                        @onclick="@(() => ResolveApproval(true))">Approve</button>
+                                <button style="background:transparent; color:#fca5a5; border:1px solid rgba(239,68,68,0.4); border-radius:7px; padding:5px 12px; font-size:12px; cursor:pointer;"
+                                        @onclick="@(() => ResolveApproval(false))">Deny</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
+        <!-- 2-Tier Floating Composer Dock (matching screenshot) -->
+        <div style="padding:0 16px;">
+            <div class="odh-composer-outer">
+                <!-- Top Context Row: Host · Project · Checkout · Mode -->
+                <div class="odh-context-bar">
+                    <span style="display:inline-flex;align-items:center;gap:5px;">
+                        <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" Style="font-size:14px;" />
+                        Proxmox VM
+                    </span>
+
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
+                        <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:14px;" />
+                        <select class="odh-inline-select" value="@(_activeWorkspace?.Id ?? GeneralWorkspaceId)" @onchange="OnWorkspaceSelectChanged" title="Project Workspace">
+                            <option value="@GeneralWorkspaceId">General (No Folder)</option>
+                            @foreach (var ws in _workspaces)
+                            {
+                                <option value="@ws.Id">@ws.Name</option>
+                            }
+                        </select>
+                    </span>
+
+                    <span style="display:inline-flex;align-items:center;gap:5px;">
+                        <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" Style="font-size:14px;" />
+                        Local Checkout
+                    </span>
+
+                    <div style="flex:1;"></div>
+
+                    <select class="odh-inline-select" @bind="_interactionMode" title="Interaction Mode">
+                        <option value="@AgentInteractionMode.Chat">Chat</option>
+                        <option value="@AgentInteractionMode.Plan">Plan (Read-Only)</option>
+                    </select>
+                </div>
+
+                <!-- Inner Prompt Box -->
+                <div class="odh-composer-inner">
+                    <textarea class="odh-prompt-textarea" rows="1" @bind="_prompt" @bind:event="oninput"
+                              placeholder="Ask anything, @@ to mention, / for actions" disabled="@_isRunning"></textarea>
+
+                    <div class="odh-composer-footer">
+                        <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Size="Size.Small" Style="font-size:14px; color:#10b981;" />
+                        <select class="odh-inline-select" value="@_selectedAgentHandle" @onchange="OnAgentSelectChanged" title="Agent">
+                            <option value="">Auto</option>
+                            @foreach (var p in _profiles)
+                            {
+                                <option value="@p.Handle">@@@p.Handle</option>
+                            }
+                        </select>
+
+                        <select class="odh-inline-select" @bind="_selectedModel" title="Model">
+                            @foreach (var m in CurrentCapabilities.Models)
+                            {
+                                <option value="@m">@m</option>
+                            }
+                        </select>
+
+                        <select class="odh-inline-select" @bind="_selectedReasoning" style="color:#8a9bb0;" title="Reasoning">
+                            @foreach (var r in CurrentCapabilities.ReasoningLevels)
+                            {
+                                <option value="@r">@r</option>
+                            }
+                        </select>
+
+                        <div style="flex:1;"></div>
+
+                        <MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" Style="font-size:14px; color:#8a9bb0;" />
+                        <select class="odh-inline-select" value="@PermissionSelectValue" @onchange="OnPermissionSelectChanged"
+                                disabled="@(_interactionMode == AgentInteractionMode.Plan)" title="Tool Access">
+                            <option value="default">Auto</option>
+                            <option value="supervised">Supervised</option>
+                            <option value="full">Full Access</option>
+                            <option value="ro">Read-Only</option>
+                        </select>
+
+                        @if (_isRunning)
+                        {
+                            <button class="odh-send-pill stop" title="Stop" @onclick="CancelTurn">Stop</button>
+                        }
+                        else
+                        {
+                            <button class="odh-send-pill" title="Send" @onclick="SendAsync"
+                                    disabled="@(string.IsNullOrWhiteSpace(_prompt) || _profiles.Count == 0)">Send ↑</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Right-Side Running Agents & Subagents Sidebar (kept as requested) -->
+    @if (_showActivityPanel)
+    {
+        <aside class="odh-right-panel">
+            <div style="padding:11px 14px; border-bottom:1px solid #1e1e24; display:flex; align-items:center; justify-content:space-between;">
+                <span style="font-size:12.5px; font-weight:600; color:#e6e6ec;">Running Agents</span>
+                <span style="font-size:11px; color:@(_isRunning ? "#2dd4bf" : "#5e5e69");">● @(_isRunning ? "Active" : "Idle")</span>
+            </div>
+
+            <div style="flex:1; overflow-y:auto; padding:10px; display:flex; flex-direction:column; gap:8px;">
+                @if (_activity.RootAgents.Count == 0)
+                {
+                    <div style="font-size:12px; color:#5e5e69; padding:6px;">
+                        No agents configured yet. Add agents in <a href="/settings" style="color:#b8b8c2;">Settings</a>.
+                    </div>
+                }
+                else
+                {
+                    @foreach (var agent in _activity.RootAgents)
+                    {
+                        <div class="odh-agent-card">
+                            <div style="display:flex; align-items:center; justify-content:space-between;">
+                                <strong style="font-size:12.5px;">@@@agent.Handle</strong>
+                                <span style="font-size:10.5px; color:@StateHex(agent.State);">● @agent.State</span>
+                            </div>
+                            <div style="font-size:11px; color:#5e5e69;">@agent.DisplayName · @agent.DriverLabel</div>
+                            <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:#c8c8d0;">@agent.CurrentProcess</div>
+
+                            @if (agent.Subagents.Count > 0)
+                            {
+                                <div style="margin-top:4px; padding-left:9px; border-left:2px solid #2dd4bf; display:flex; flex-direction:column; gap:6px;">
+                                    @foreach (var sub in agent.Subagents)
+                                    {
+                                        <div>
+                                            <div style="display:flex; justify-content:space-between; font-size:11.5px;">
+                                                <span style="color:#2dd4bf; font-weight:600;">↳ @@@sub.Handle</span>
+                                                <span style="font-size:10.5px; color:@StateHex(sub.State);">@sub.State</span>
+                                            </div>
+                                            <div style="font-family:monospace; font-size:11px; color:#8b8b96;">@sub.CurrentProcess</div>
+                                        </div>
+                                    }
+                                </div>
                             }
                         </div>
                     }
                 }
             </div>
-        </MudPaper>
-    }
-
-    <!-- Main Chat Column -->
-    <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; padding:16px;">
-        <MudPaper Class="pa-3 d-flex align-center flex-wrap gap-2" Elevation="1">
-            <MudIconButton Icon="@Icons.Material.Filled.Forum" Size="Size.Small"
-                           Color="@(_showSessionsPanel ? Color.Primary : Color.Default)"
-                           OnClick="@(() => _showSessionsPanel = !_showSessionsPanel)" />
-            <MudText Typo="Typo.subtitle2">
-                @(_session?.Title ?? "New Session")
-            </MudText>
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
-                @(_activeWorkspace is null ? "General (No Folder)" : $"{_activeWorkspace.Owner}/{_activeWorkspace.Name}")
-            </MudChip>
-            <MudSpacer />
-            <MudTooltip Text="Toggle Running Agents Panel">
-                <MudIconButton Icon="@Icons.Material.Filled.ViewSidebar" Size="Size.Small"
-                               Color="@(_showActivityPanel ? Color.Primary : Color.Default)"
-                               OnClick="@(() => _showActivityPanel = !_showActivityPanel)" />
-            </MudTooltip>
-        </MudPaper>
-
-        <MudPaper Class="pa-4" Elevation="1" Style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
-            @foreach (var item in _timeline)
-            {
-                @if (item.Kind == AgentEventKind.AgentHandoff)
-                {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Class="align-self-center">
-                        ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle: @item.Text
-                    </MudChip>
-                }
-                else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
-                {
-                    <MudPaper Class="pa-2" Outlined="true" Style="font-family:monospace; font-size:12px; background:#12141a;">
-                        <strong>[@item.AgentHandle] @item.ToolName</strong>: @(item.Text ?? item.ToolInput)
-                    </MudPaper>
-                }
-                else
-                {
-                    <MudPaper Class="pa-3" Outlined="true"
-                              Style="@(item.AgentHandle == "user" ? "align-self:flex-end; background:#7c6df2; color:#fff; max-width:75%;" : "max-width:85%;")">
-                        <MudText Typo="Typo.caption" Style="opacity:0.75;">@@@item.AgentHandle</MudText>
-                        <MudText Typo="Typo.body2" Style="white-space:pre-wrap;">@item.Text</MudText>
-                    </MudPaper>
-                }
-            }
-
-            @if (_pendingApproval is not null)
-            {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    <MudText Typo="Typo.subtitle2">Tool Approval Required (@@@_pendingApproval.AgentHandle)</MudText>
-                    <MudText Typo="Typo.body2" Style="font-family:monospace;" Class="my-2">@_pendingApproval.ToolName: @_pendingApproval.Summary</MudText>
-                    <div class="d-flex gap-2">
-                        <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="@(() => ResolveApproval(true))">Approve</MudButton>
-                        <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" OnClick="@(() => ResolveApproval(false))">Deny</MudButton>
-                    </div>
-                </MudAlert>
-            }
-        </MudPaper>
-
-        <!-- T3 Code-Style Composer Bar: Agent + Provider-Aware Model & Reasoning + Chat/Plan + Access -->
-        <MudPaper Class="pa-3 d-flex flex-column gap-2" Elevation="1">
-            <div class="d-flex align-center flex-wrap gap-2">
-                <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Agent"
-                           Value="_selectedAgentHandle" ValueChanged="OnSelectedAgentChanged" Style="max-width:190px;">
-                    <MudSelectItem Value="@("")">Auto (Coordinator)</MudSelectItem>
-                    @foreach (var p in _profiles)
-                    {
-                        <MudSelectItem Value="@p.Handle">@@@p.Handle (@p.Name)</MudSelectItem>
-                    }
-                </MudSelect>
-
-                <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Model"
-                           @bind-Value="_selectedModel" Style="max-width:200px;">
-                    @foreach (var m in CurrentCapabilities.Models)
-                    {
-                        <MudSelectItem Value="@m">@m</MudSelectItem>
-                    }
-                </MudSelect>
-
-                <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Reasoning"
-                           @bind-Value="_selectedReasoning" Style="max-width:130px;">
-                    @foreach (var r in CurrentCapabilities.ReasoningLevels)
-                    {
-                        <MudSelectItem Value="@r">@r</MudSelectItem>
-                    }
-                </MudSelect>
-
-                <MudToggleGroup T="AgentInteractionMode" @bind-Value="_interactionMode" SelectionMode="SelectionMode.SingleSelection"
-                                Color="Color.Primary" CheckMark="false" FixedContent="false">
-                    <MudToggleItem Value="AgentInteractionMode.Chat" Text="Chat" />
-                    <MudToggleItem Value="AgentInteractionMode.Plan" Text="Plan" />
-                </MudToggleGroup>
-
-                <MudSelect T="ToolApprovalPolicy?" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense" Label="Access"
-                           @bind-Value="_permissionOverride" Style="max-width:165px;" Disabled="@(_interactionMode == AgentInteractionMode.Plan)">
-                    <MudSelectItem T="ToolApprovalPolicy?" Value="@((ToolApprovalPolicy?)null)">Profile Default</MudSelectItem>
-                    <MudSelectItem T="ToolApprovalPolicy?" Value="@ToolApprovalPolicy.AskOnWriteAndShell">Supervised</MudSelectItem>
-                    <MudSelectItem T="ToolApprovalPolicy?" Value="@ToolApprovalPolicy.AutoApprove">Full Access</MudSelectItem>
-                    <MudSelectItem T="ToolApprovalPolicy?" Value="@ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
-                </MudSelect>
-            </div>
-
-            <div class="d-flex gap-2 align-center">
-                <MudTextField @bind-Value="_prompt" Placeholder="@("Message the room (use @handle to target a specific agent)...")"
-                              Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" Disabled="_isRunning" />
-                @if (_isRunning)
-                {
-                    <MudButton Color="Color.Error" Variant="Variant.Filled" OnClick="CancelTurn">Stop</MudButton>
-                }
-                else
-                {
-                    <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SendAsync" Disabled="@(string.IsNullOrWhiteSpace(_prompt) || _profiles.Count == 0)">
-                        Send
-                    </MudButton>
-                }
-            </div>
-        </MudPaper>
-    </div>
-
-    <!-- Right-Side Live Agent & Subagent Activity Panel -->
-    @if (_showActivityPanel)
-    {
-        <MudPaper Elevation="1" Style="width:320px; flex-shrink:0; border-left:1px solid #2e3446; display:flex; flex-direction:column; border-radius:0;">
-            <div class="pa-3 d-flex align-center justify-space-between" style="border-bottom:1px solid #2e3446;">
-                <MudText Typo="Typo.subtitle2" Style="font-weight:600;">Running Agents</MudText>
-                <MudChip T="string" Size="Size.Small" Color="@(_isRunning ? Color.Info : Color.Default)" Variant="Variant.Outlined">
-                    @(_isRunning ? "Active" : "Idle")
-                </MudChip>
-            </div>
-
-            <div class="pa-3" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
-                @foreach (var agent in _activity.RootAgents)
-                {
-                    <MudPaper Class="pa-3" Outlined="true" Style="background:#12141a;">
-                        <div class="d-flex align-center justify-space-between mb-1">
-                            <MudText Typo="Typo.subtitle2"><strong>@@@agent.Handle</strong></MudText>
-                            <MudChip T="string" Size="Size.Small" Color="@StateColor(agent.State)" Variant="Variant.Filled">
-                                @agent.State
-                            </MudChip>
-                        </div>
-                        <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;">@agent.DisplayName · @agent.DriverLabel</MudText>
-                        <MudText Typo="Typo.body2" Class="mt-1" Style="font-family:monospace; font-size:12px;">@agent.CurrentProcess</MudText>
-
-                        @if (agent.Subagents.Count > 0)
-                        {
-                            <div class="mt-2 pl-3" style="border-left:2px solid #2dd4bf; display:flex; flex-direction:column; gap:6px;">
-                                @foreach (var sub in agent.Subagents)
-                                {
-                                    <div>
-                                        <div class="d-flex align-center justify-space-between">
-                                            <MudText Typo="Typo.caption" Style="color:#2dd4bf; font-weight:600;">↳ @@@sub.Handle</MudText>
-                                            <MudChip T="string" Size="Size.Small" Color="@StateColor(sub.State)" Variant="Variant.Outlined">@sub.State</MudChip>
-                                        </div>
-                                        <MudText Typo="Typo.caption" Style="font-family:monospace; display:block;">@sub.CurrentProcess</MudText>
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </MudPaper>
-                }
-            </div>
-        </MudPaper>
+        </aside>
     }
 </div>
 
@@ -279,6 +336,10 @@
     private AgentInteractionMode _interactionMode = AgentInteractionMode.Chat;
     private ToolApprovalPolicy? _permissionOverride;
     private string _prompt = "";
+    private bool _isRunning;
+    private CancellationTokenSource? _turnCts;
+    private ToolApprovalRequest? _pendingApproval;
+    private TaskCompletionSource<bool>? _approvalTcs;
 
     private AgentProfile? CurrentTargetProfile =>
         string.IsNullOrWhiteSpace(_selectedAgentHandle)
@@ -290,24 +351,13 @@
             ? ProviderModelCatalog.GetCapabilities(p.DriverKind, p.CliPresetId)
             : ProviderModelCatalog.GetCapabilities(AgentDriverKind.OpenAiCompatible);
 
-    private void OnSelectedAgentChanged(string handle)
+    private string PermissionSelectValue => _permissionOverride switch
     {
-        _selectedAgentHandle = handle;
-        SyncProviderDefaults();
-    }
-
-    private void SyncProviderDefaults()
-    {
-        var caps = CurrentCapabilities;
-        _selectedModel = CurrentTargetProfile is { DriverKind: not AgentDriverKind.CliWrapper } p && !string.IsNullOrWhiteSpace(p.ModelOrCommand)
-            ? p.ModelOrCommand
-            : caps.DefaultModel;
-        _selectedReasoning = CurrentTargetProfile?.DefaultReasoning ?? caps.DefaultReasoning;
-    }
-    private bool _isRunning;
-    private CancellationTokenSource? _turnCts;
-    private ToolApprovalRequest? _pendingApproval;
-    private TaskCompletionSource<bool>? _approvalTcs;
+        ToolApprovalPolicy.AskOnWriteAndShell => "supervised",
+        ToolApprovalPolicy.AutoApprove => "full",
+        ToolApprovalPolicy.ReadOnly => "ro",
+        _ => "default"
+    };
 
     protected override async Task OnInitializedAsync()
     {
@@ -317,7 +367,6 @@
         _activity.SeedProfiles(_profiles);
         SyncProviderDefaults();
 
-        // Non-blocking usage refresh so UI renders immediately from cache
         _ = Task.Run(async () =>
         {
             await UsageCache.RefreshAsync();
@@ -334,6 +383,45 @@
         {
             await CreateAndOpenSessionAsync(SessionState.ActiveWorkspace?.Id ?? GeneralWorkspaceId, SessionState.ActiveWorkspace);
         }
+    }
+
+    private void OnAgentSelectChanged(ChangeEventArgs e)
+    {
+        _selectedAgentHandle = e.Value?.ToString() ?? "";
+        SyncProviderDefaults();
+    }
+
+    private void OnWorkspaceSelectChanged(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString() ?? GeneralWorkspaceId;
+        _activeWorkspace = id == GeneralWorkspaceId ? null : _workspaces.FirstOrDefault(w => w.Id == id);
+        if (_activeWorkspace is not null) SessionState.SetActiveWorkspace(_activeWorkspace);
+    }
+
+    private void OnPermissionSelectChanged(ChangeEventArgs e)
+    {
+        _permissionOverride = e.Value?.ToString() switch
+        {
+            "supervised" => ToolApprovalPolicy.AskOnWriteAndShell,
+            "full" => ToolApprovalPolicy.AutoApprove,
+            "ro" => ToolApprovalPolicy.ReadOnly,
+            _ => null
+        };
+    }
+
+    private void SyncProviderDefaults()
+    {
+        var caps = CurrentCapabilities;
+        _selectedModel = CurrentTargetProfile is { DriverKind: not AgentDriverKind.CliWrapper } p && !string.IsNullOrWhiteSpace(p.ModelOrCommand)
+            ? p.ModelOrCommand
+            : caps.DefaultModel;
+        _selectedReasoning = CurrentTargetProfile?.DefaultReasoning ?? caps.DefaultReasoning;
+    }
+
+    private void ApplyStarter(string prompt, AgentInteractionMode mode = AgentInteractionMode.Chat)
+    {
+        _interactionMode = mode;
+        _prompt = prompt;
     }
 
     private IEnumerable<AgentSession> SessionsFor(string workspaceId) =>
@@ -425,10 +513,17 @@
     private void ResolveApproval(bool approved) => _approvalTcs?.TrySetResult(approved);
     private void CancelTurn() => _turnCts?.Cancel();
 
+    private static string FormatAge(DateTimeOffset dt)
+    {
+        var diff = DateTimeOffset.UtcNow - dt;
+        if (diff.TotalMinutes < 60) return $"{Math.Max(1, (int)diff.TotalMinutes)}m";
+        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}h";
+        return $"{(int)diff.TotalDays}d";
+    }
+
     private static string FormatUsageLabel(ProviderUsageSummary u) => u.BillingMode switch
     {
-        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct =>
-            u.QuotaResetsAt is { } r ? $"{pct:0}% · resets {r.ToLocalTime():HH:mm}" : $"{pct:0}% used",
+        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct => $"{pct:0}%",
         ProviderBillingMode.SubscriptionQuota => $"{u.RequestCount} req",
         ProviderBillingMode.LocalFree => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · local",
         _ => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · ${u.EstimatedCostUsd:0.00}"
@@ -439,12 +534,12 @@
         : total >= 1_000 ? $"{total / 1_000.0:0.1}k"
         : total.ToString();
 
-    private static Color StateColor(AgentRunState state) => state switch
+    private static string StateHex(AgentRunState state) => state switch
     {
-        AgentRunState.Working => Color.Info,
-        AgentRunState.WaitingApproval => Color.Warning,
-        AgentRunState.Completed => Color.Success,
-        AgentRunState.Error => Color.Error,
-        _ => Color.Default
+        AgentRunState.Working => "#38bdf8",
+        AgentRunState.WaitingApproval => "#f59e0b",
+        AgentRunState.Completed => "#22c55e",
+        AgentRunState.Error => "#ef4444",
+        _ => "#5e5e69"
     };
 }

@@ -1,0 +1,300 @@
+:root {
+    --odh-chrome: #0b1017;
+    --odh-canvas: #0d131c;
+    --odh-surface: #131b26;
+    --odh-surface-2: #192332;
+    --odh-border: #202d3f;
+    --odh-border-hover: #2e4058;
+    --odh-text: #eef3f8;
+    --odh-muted: #8a9bb0;
+    --odh-dim: #5c6e84;
+    --odh-accent: #10b981;
+    --odh-accent-soft: rgba(16, 185, 129, 0.14);
+    --odh-sky: #38bdf8;
+}
+
+html, body {
+    background: var(--odh-chrome) !important;
+    color: var(--odh-text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+.mud-appbar {
+    background: var(--odh-chrome) !important;
+    border-bottom: 1px solid var(--odh-border) !important;
+    box-shadow: none !important;
+}
+
+.mud-drawer {
+    background: var(--odh-chrome) !important;
+    border-right: 1px solid var(--odh-border) !important;
+    box-shadow: none !important;
+}
+
+.mud-paper {
+    background: var(--odh-surface) !important;
+    border: 1px solid var(--odh-border) !important;
+    box-shadow: none !important;
+}
+
+.mud-input-outlined-border {
+    border-color: var(--odh-border) !important;
+}
+
+.mud-tabs-toolbar {
+    background: transparent !important;
+    border-bottom: 1px solid var(--odh-border);
+}
+
+/* Main workspace canvas with subtle emerald-sky top glow */
+.odh-canvas-frame {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    margin: 6px 8px 8px 0;
+    background: radial-gradient(ellipse at top, rgba(16, 185, 129, 0.06), transparent 52%), var(--odh-canvas);
+    border: 1px solid var(--odh-border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.odh-sidebar {
+    width: 248px;
+    flex-shrink: 0;
+    background: var(--odh-chrome);
+    display: flex;
+    flex-direction: column;
+    padding: 10px 10px 8px;
+    min-height: 0;
+}
+
+.odh-new-btn {
+    width: 100%;
+    background: var(--odh-accent-soft);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-radius: 9px;
+    padding: 7px 11px;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.12s, border-color 0.12s;
+}
+
+.odh-new-btn:hover {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: var(--odh-accent);
+}
+
+.odh-session-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: #b8c6d8;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+
+.odh-session-row:hover {
+    background: var(--odh-surface);
+    color: var(--odh-text);
+}
+
+.odh-session-row.active {
+    background: var(--odh-surface-2);
+    border-left: 2px solid var(--odh-accent);
+    color: var(--odh-text);
+    font-weight: 500;
+}
+
+.odh-session-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.odh-session-age {
+    font-size: 11px;
+    color: var(--odh-dim);
+    flex-shrink: 0;
+}
+
+/* 2-Tier Floating Composer Dock */
+.odh-composer-outer {
+    width: 100%;
+    max-width: 790px;
+    margin: 0 auto 18px;
+    background: var(--odh-surface);
+    border: 1px solid var(--odh-border);
+    border-radius: 14px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.odh-context-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 6px;
+    font-size: 12px;
+    color: var(--odh-muted);
+    flex-wrap: wrap;
+}
+
+.odh-inline-select {
+    background: var(--odh-surface-2);
+    color: #d6e2f0;
+    border: 1px solid var(--odh-border);
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    outline: none;
+    padding: 3px 8px;
+    border-radius: 7px;
+}
+
+.odh-inline-select:hover {
+    border-color: var(--odh-border-hover);
+    color: var(--odh-text);
+}
+
+.odh-inline-select option {
+    background: #131b26;
+    color: var(--odh-text);
+}
+
+.odh-composer-inner {
+    background: #0a0f16;
+    border: 1px solid var(--odh-border);
+    border-radius: 10px;
+    padding: 10px 12px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.odh-prompt-textarea {
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: var(--odh-text);
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.45;
+    resize: none;
+    outline: none;
+    min-height: 24px;
+    max-height: 160px;
+}
+
+.odh-prompt-textarea::placeholder {
+    color: var(--odh-dim);
+}
+
+.odh-composer-footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.odh-send-pill {
+    background: var(--odh-accent);
+    color: #032217;
+    border: none;
+    border-radius: 8px;
+    padding: 5px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: filter 0.12s, opacity 0.12s;
+}
+
+.odh-send-pill:hover {
+    filter: brightness(1.08);
+}
+
+.odh-send-pill:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.odh-send-pill.stop {
+    background: #ef4444;
+    color: #fff;
+}
+
+.odh-starter-grid {
+    width: 100%;
+    max-width: 680px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 10px;
+}
+
+.odh-starter-card {
+    background: var(--odh-surface);
+    border: 1px solid var(--odh-border);
+    border-radius: 10px;
+    padding: 12px 13px;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+}
+
+.odh-starter-card:hover {
+    border-color: var(--odh-accent);
+    background: var(--odh-surface-2);
+}
+
+.odh-right-panel {
+    width: 295px;
+    flex-shrink: 0;
+    background: var(--odh-chrome);
+    border-left: 1px solid var(--odh-border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.odh-agent-card {
+    background: var(--odh-surface);
+    border: 1px solid var(--odh-border);
+    border-radius: 10px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.odh-dev-tab {
+    color: var(--odh-muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    transition: background 0.12s, color 0.12s;
+}
+
+.odh-dev-tab:hover {
+    background: var(--odh-surface);
+    color: var(--odh-text);
+}
+
+.odh-dev-tab.active {
+    background: var(--odh-accent-soft);
+    color: #6ee7b7;
+    font-weight: 600;
+}

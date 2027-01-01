@@ -9,76 +9,57 @@
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<MudLayout>
-    <MudAppBar Elevation="1" Dense="true">
-        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="ToggleDrawer" />
-        <MudText Typo="Typo.subtitle1" Class="ml-2 mr-4" Style="font-weight:600;">Open Dev Hub</MudText>
+<div style="height:100vh; display:flex; flex-direction:column; background:#0b1017; color:#eef3f8; overflow:hidden;">
+    <!-- Slim Slate-Midnight Top Bar -->
+    <header style="height:44px; flex-shrink:0; background:#0b1017; border-bottom:1px solid #202d3f; padding:0 14px; display:flex; align-items:center; gap:6px;">
+        <span style="font-weight:700; font-size:13.5px; letter-spacing:-0.01em; margin-right:10px; display:flex; align-items:center; gap:7px;">
+            <span style="display:inline-grid; place-items:center; width:22px; height:22px; border-radius:6px; background:#10b981; color:#032217; font-size:11px; font-weight:800;">DH</span>
+            Open Dev Hub
+        </span>
 
-        @if (_workspaces.Count > 0)
-        {
-            <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense"
-                       Value="@SessionState.ActiveWorkspace?.Id" ValueChanged="OnWorkspaceChanged"
-                       Style="max-width: 280px;">
-                @foreach (var ws in _workspaces)
-                {
-                    <MudSelectItem Value="@ws.Id">@ws.Owner / @ws.Name</MudSelectItem>
-                }
-            </MudSelect>
-        }
-        else
-        {
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">No workspaces yet</MudChip>
-        }
+        <NavLink href="/" Match="NavLinkMatch.All" class="odh-dev-tab">AI Chat</NavLink>
+        <NavLink href="/git" class="odh-dev-tab">Git &amp; PRs</NavLink>
+        <NavLink href="/terminal" class="odh-dev-tab">Terminal</NavLink>
+        <NavLink href="/editor" class="odh-dev-tab">Code Editor</NavLink>
+        <NavLink href="/desktop" class="odh-dev-tab">Desktop / Android</NavLink>
 
-        <MudSpacer />
+        <div style="flex:1;"></div>
 
-        <MudTooltip Text="Settings (Agents, Credentials, Environments, Workspaces)">
-            <MudIconButton Icon="@Icons.Material.Filled.Settings" Color="Color.Inherit" Href="/settings" />
-        </MudTooltip>
+        <NavLink href="/settings" class="odh-dev-tab" title="Settings" style="display:inline-flex;align-items:center;gap:5px;">
+            <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:15px;" />
+            <span>Settings</span>
+        </NavLink>
 
         <form method="post" action="/auth/lock" style="display:inline;">
-            <MudTooltip Text="Lock Vault & Sign Out">
-                <MudButton ButtonType="ButtonType.Submit" Size="Size.Small" Variant="Variant.Outlined"
-                           Color="@(Vault.IsUnlocked ? Color.Success : Color.Warning)"
-                           StartIcon="@(Vault.IsUnlocked ? Icons.Material.Filled.LockOpen : Icons.Material.Filled.Lock)"
-                           Class="ml-2">
-                    @(Vault.IsUnlocked ? "Vault Unlocked" : "Locked")
-                </MudButton>
-            </MudTooltip>
+            <button type="submit" title="Lock Vault & Sign Out"
+                    style="background:transparent; border:1px solid #222229; color:#9e9ea9; border-radius:7px; padding:4px 9px; font-size:11.5px; cursor:pointer;">
+                <span style="color:@(Vault.IsUnlocked ? "#22c55e" : "#f59e0b");">●</span> @(Vault.IsUnlocked ? "Lock" : "Locked")
+            </button>
         </form>
-    </MudAppBar>
+    </header>
 
-    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Variant="DrawerVariant.Responsive">
-        <MudNavMenu Class="pt-2">
-            <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Chat">AI Chat</MudNavLink>
-            <MudNavLink Href="/git" Icon="@Icons.Material.Filled.AccountTree">Git &amp; PRs</MudNavLink>
-            <MudNavLink Href="/terminal" Icon="@Icons.Material.Filled.Terminal">Terminal (PTY)</MudNavLink>
-            <MudNavLink Href="/editor" Icon="@Icons.Material.Filled.Code">Code Editor</MudNavLink>
-            <MudNavLink Href="/desktop" Icon="@Icons.Material.Filled.DesktopWindows">Desktop / Android</MudNavLink>
-        </MudNavMenu>
-    </MudDrawer>
-
-    <MudMainContent Style="height: 100vh; display: flex; flex-direction: column;">
-        <div style="flex: 1; min-height: 0; overflow-y: auto;">
-            @Body
-        </div>
-    </MudMainContent>
-</MudLayout>
+    <main style="flex:1; min-height:0; display:flex; overflow:hidden;">
+        @Body
+    </main>
+</div>
 
 @code {
-    private bool _drawerOpen = true;
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
 
     private readonly MudTheme _theme = new()
     {
         PaletteDark = new PaletteDark
         {
-            Primary = "#7c6df2",
-            Secondary = "#2dd4bf",
-            Background = "#12141a",
-            Surface = "#1b1e27",
-            AppbarBackground = "#1b1e27",
-            DrawerBackground = "#1b1e27"
+            Primary = "#10b981",
+            PrimaryContrastText = "#032217",
+            Secondary = "#38bdf8",
+            Background = "#0d131c",
+            Surface = "#131b26",
+            AppbarBackground = "#0b1017",
+            DrawerBackground = "#0b1017",
+            LinesDefault = "#202d3f",
+            TextPrimary = "#eef3f8",
+            TextSecondary = "#8a9bb0"
         }
     };
 
@@ -93,13 +74,5 @@
         _workspaces = await Workspaces.ListAsync();
         if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
             SessionState.SetActiveWorkspace(_workspaces[0]);
-    }
-
-    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
-
-    private void OnWorkspaceChanged(string workspaceId)
-    {
-        var found = _workspaces.FirstOrDefault(w => w.Id == workspaceId);
-        SessionState.SetActiveWorkspace(found);
     }
 }

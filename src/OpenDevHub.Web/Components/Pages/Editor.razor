@@ -49,9 +49,10 @@
                 @foreach (var entry in _entries)
                 {
                     <div class="pa-2 rounded d-flex align-center gap-2"
-                         style="cursor:pointer; font-size:13px; background:@(_openFilePath == entry.RelativePath ? "#232734" : "transparent");"
+                         style="cursor:pointer; font-size:13px; background:@(_openFilePath == entry.RelativePath ? "#192332" : "transparent");"
                          @onclick="@(() => OnEntryClickedAsync(entry))">
-                        <span>@(entry.IsDirectory ? "📁" : "📄")</span>
+                        <MudIcon Icon="@(entry.IsDirectory ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
+                                 Size="Size.Small" Style="font-size:15px; color:#8a9bb0;" />
                         <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@entry.Name</span>
                     </div>
                 }
