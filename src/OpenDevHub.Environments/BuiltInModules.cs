@@ -240,6 +240,23 @@ public static class BuiltInModules
             LatestVersionCommand: "curl -fsSL https://pypi.org/pypi/aider-chat/json 2>/dev/null | jq -r '.info.version'"),
 
         new(
+            Id: "gh",
+            Name: "GitHub CLI (gh)",
+            Description: "Official GitHub CLI for git push/pull auth, PRs, releases, and GitHub Actions.",
+            Category: ModuleCategory.Infrastructure,
+            DetectCommand: "gh --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                sudo mkdir -p -m 755 /etc/apt/keyrings
+                curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
+                sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+                echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gh
+                """,
+            AuthHint: "gh auth login && gh auth setup-git"),
+
+        new(
             Id: "caddy",
             Name: "Caddy HTTPS Proxy",
             Description: "Automatic HTTPS reverse proxy in front of Open Dev Hub.",

@@ -31,7 +31,7 @@ echo "==> 1/5 Installing core system packages..."
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     qemu-guest-agent ufw ca-certificates gnupg \
-    git curl wget unzip jq tmux build-essential libicu74
+    git gh curl wget unzip jq tmux build-essential libicu74
 sudo apt-get clean
 
 sudo systemctl enable --now qemu-guest-agent || true
