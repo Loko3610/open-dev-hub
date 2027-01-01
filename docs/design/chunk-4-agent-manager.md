@@ -11,8 +11,12 @@ Design an **open, provider-agnostic AI Agent Manager** that lets the user config
 ## Locked Decisions (Do Not Re-Ask)
 
 - **Not tied to Antigravity**: Any AI agent/model can be registered and swapped without changing the Hub core.
-- **Multi-method support**: Must support CLI wrappers, direct API keys, and local LLMs under one unified manager.
-- **Multi-agent collaboration**: Agents must be able to communicate / pass tasks or messages to each other, not just talk 1:1 with the user.
+- **Multi-method support**: Supports **CLI wrappers**, **direct cloud APIs** (Anthropic, OpenAI, Gemini, OpenRouter), and **local LLMs** (Ollama / LM Studio / OpenAI-compatible) under one unified manager.
+- **Built-in coding tools for API & Local LLMs**: Direct API & local models get a built-in workspace tool loop (`read_file`, `write_file`, `list_files`, `search_files`, `run_shell`, `delegate_to_agent`) so they act as full coding agents.
+- **Approval policy**: Configurable **per Agent Profile** (`AutoApprove`, `AskOnWriteAndShell`, `ReadOnly`).
+- **Multi-agent collaboration**: Supports **both** `@mention` handoffs (user or agent calls `@reviewer`/`@coder`) and optional **Coordinator mode**, protected by a configurable **max-hop circuit breaker** and global cancellation kill switch.
+- **Conflict prevention**: **Serialize write turns** per workspace in v1 (no git worktree overhead).
+- **Out-of-the-box CLI presets**: Claude Code (`claude`), Gemini CLI (`gemini`), OpenAI Codex CLI (`codex`), Antigravity CLI (`agy`), OpenCode (`opencode`), Aider (`aider`), plus a Custom CLI template.
 - **Stack**: C# / ASP.NET Core (streaming via `IAsyncEnumerable<AgentEvent>` pushed to Blazor over SignalR).
 
 ---
@@ -57,15 +61,7 @@ Enables multiple configured agents (even mixing providers — e.g., a local Olla
 
 ## Open Questions (Ask User Before Implementing)
 
-1. **Tool execution for Direct API & Local LLMs**: When using a raw API key (Anthropic/OpenAI/Gemini) or local Ollama model, should the Hub provide its own built-in coding tools (read/edit files, grep, run bash) so it works as a full coding agent, or start as chat-only and rely on CLI wrappers for coding?
-2. **Approval / Autonomy mode**: Should agents run shell commands & file edits automatically (YOLO/auto-approve), require click-to-approve per risky action, or be configurable per Agent Profile?
-3. **Agent-to-agent interaction style**: Which collaboration style do you picture using most?
-   - **Manual `@mention` / handoff** (you or an agent explicitly calls `@reviewer` or `@coder`)
-   - **Automatic coordinator** (one lead agent breaks work down and delegates to specialist agents automatically)
-   - **Both** (manual `@mention` first, coordinator mode on top)?
-4. **Parallel edits**: If two agents work in the same repo at the same time, should the Hub isolate them using **Git worktrees** (separate working folders/branches) or serialize write turns in one workspace?
-5. **CLI wrappers to ship presets for in v1**: Which CLIs do you want pre-configured out of the box (e.g., Claude Code, Gemini CLI, Codex CLI, `agy`, OpenCode, Aider, plus a "Custom CLI" template)?
-6. **`Microsoft.Extensions.AI`**: Are you happy using Microsoft's official `Microsoft.Extensions.AI` abstractions for the Direct API & Local LLM drivers?
+*All Chunk 4 design questions are locked!*
 
 ---
 

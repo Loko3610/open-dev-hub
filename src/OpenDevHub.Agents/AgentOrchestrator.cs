@@ -1,0 +1,153 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace OpenDevHub.Agents;
+
+/// <summary>
+/// Coordinates single-agent and multi-agent turns inside a workspace:
+/// - Serializes write turns per workspace via SemaphoreSlim
+/// - Routes @mention handoffs and optional Coordinator delegation
+/// - Enforces MaxInterAgentHops circuit breaker to prevent infinite agent ping-pong
+/// </summary>
+public sealed partial class AgentOrchestrator
+{
+    private readonly AgentStore _store;
+    private readonly IReadOnlyList<IAgentDriver> _drivers;
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _workspaceLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    public int MaxInterAgentHops { get; set; } = 6;
+
+    public AgentOrchestrator(AgentStore store, IEnumerable<IAgentDriver> drivers)
+    {
+        _store = store;
+        _drivers = drivers.ToList();
+    }
+
+    public async IAsyncEnumerable<AgentEvent> SendUserMessageAsync(
+        string sessionId,
+        string workspacePath,
+        string userPrompt,
+        string? explicitAgentHandle = null,
+        Func<ToolApprovalRequest, CancellationToken, Task<bool>>? approvalHandler = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var session = await _store.GetSessionAsync(sessionId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Session '{sessionId}' not found.");
+
+        var profiles = (await _store.ListProfilesAsync(cancellationToken))
+            .Where(p => p.Enabled)
+            .ToList();
+
+        var initialTarget = ResolveInitialAgent(session, profiles, userPrompt, explicitAgentHandle)
+            ?? throw new InvalidOperationException("No enabled agent profile available for this session.");
+
+        await _store.AppendMessageAsync(sessionId, "user", "user", userPrompt, initialTarget.Handle, cancellationToken);
+
+        var wsLock = _workspaceLocks.GetOrAdd(Path.GetFullPath(workspacePath), _ => new SemaphoreSlim(1, 1));
+        await wsLock.WaitAsync(cancellationToken);
+
+        try
+        {
+            var queue = new Queue<(AgentProfile Agent, string Prompt)>();
+            queue.Enqueue((initialTarget, userPrompt));
+            var hops = 0;
+
+            while (queue.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (currentAgent, prompt) = queue.Dequeue();
+
+                var driver = _drivers.FirstOrDefault(d => d.CanHandle(currentAgent.DriverKind));
+                if (driver is null)
+                {
+                    yield return new AgentEvent(AgentEventKind.Error, currentAgent.Handle, $"No driver registered for {currentAgent.DriverKind}.", IsError: true);
+                    continue;
+                }
+
+                var history = await _store.GetMessagesAsync(sessionId, cancellationToken);
+                var turnCtx = new AgentTurnContext(session, currentAgent, workspacePath, prompt, history, profiles, approvalHandler);
+
+                var replyBuffer = new StringBuilder();
+                await foreach (var evt in driver.RunTurnAsync(turnCtx, cancellationToken))
+                {
+                    yield return evt;
+
+                    if (evt.Kind == AgentEventKind.TextDelta && evt.Text is not null)
+                        replyBuffer.Append(evt.Text);
+
+                    if (evt.Kind == AgentEventKind.AgentHandoff && !string.IsNullOrWhiteSpace(evt.TargetAgentHandle))
+                    {
+                        if (hops >= MaxInterAgentHops)
+                        {
+                            yield return new AgentEvent(
+                                AgentEventKind.Error,
+                                currentAgent.Handle,
+                                $"Stopped inter-agent handoff to @{evt.TargetAgentHandle}: reached max hops limit ({MaxInterAgentHops}).",
+                                IsError: true);
+                            continue;
+                        }
+
+                        var targetProfile = profiles.FirstOrDefault(p =>
+                            p.Handle.Equals(evt.TargetAgentHandle, StringComparison.OrdinalIgnoreCase));
+
+                        if (targetProfile is null)
+                        {
+                            yield return new AgentEvent(
+                                AgentEventKind.Error,
+                                currentAgent.Handle,
+                                $"Target agent '@{evt.TargetAgentHandle}' not found or disabled.",
+                                IsError: true);
+                            continue;
+                        }
+
+                        hops++;
+                        var handoffText = evt.Text ?? "";
+                        await _store.AppendMessageAsync(sessionId, "agent", currentAgent.Handle, handoffText, targetProfile.Handle, cancellationToken);
+                        queue.Enqueue((targetProfile, $"Message from @{currentAgent.Handle}: {handoffText}"));
+                    }
+                }
+
+                if (replyBuffer.Length > 0)
+                {
+                    await _store.AppendMessageAsync(sessionId, "agent", currentAgent.Handle, replyBuffer.ToString(), null, cancellationToken);
+                }
+            }
+        }
+        finally
+        {
+            wsLock.Release();
+        }
+    }
+
+    private static AgentProfile? ResolveInitialAgent(
+        AgentSession session,
+        IReadOnlyList<AgentProfile> profiles,
+        string userPrompt,
+        string? explicitHandle)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitHandle))
+        {
+            var normalized = explicitHandle.TrimStart('@');
+            return profiles.FirstOrDefault(p => p.Handle.Equals(normalized, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var match = LeadingMentionRegex().Match(userPrompt);
+        if (match.Success)
+        {
+            var mentioned = match.Groups[1].Value;
+            var found = profiles.FirstOrDefault(p => p.Handle.Equals(mentioned, StringComparison.OrdinalIgnoreCase));
+            if (found is not null) return found;
+        }
+
+        // Prefer a Coordinator in the session if one exists, otherwise first session participant, otherwise first enabled profile
+        var sessionProfiles = profiles.Where(p => session.ParticipantHandles.Contains(p.Handle, StringComparer.OrdinalIgnoreCase)).ToList();
+        return sessionProfiles.FirstOrDefault(p => p.IsCoordinator)
+            ?? sessionProfiles.FirstOrDefault()
+            ?? profiles.FirstOrDefault();
+    }
+
+    [GeneratedRegex(@"^\s*@([A-Za-z0-9_-]+)\b")]
+    private static partial Regex LeadingMentionRegex();
+}

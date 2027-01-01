@@ -1,0 +1,111 @@
+using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using OpenDevHub.Security;
+
+namespace OpenDevHub.Agents;
+
+/// <summary>
+/// Direct Anthropic Messages API driver with built-in workspace coding tools and agent handoffs.
+/// </summary>
+public sealed class AnthropicAgentDriver(
+    HttpClient http,
+    WorkspaceToolExecutor toolExecutor,
+    ISecretStore? secretStore = null) : IAgentDriver
+{
+    private const int MaxToolIterations = 12;
+
+    public bool CanHandle(AgentDriverKind kind) => kind == AgentDriverKind.Anthropic;
+
+    public async IAsyncEnumerable<AgentEvent> RunTurnAsync(
+        AgentTurnContext context,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var endpoint = string.IsNullOrWhiteSpace(context.Agent.EndpointUrl)
+            ? "https://api.anthropic.com/v1/messages"
+            : $"{context.Agent.EndpointUrl.TrimEnd('/')}/v1/messages";
+
+        var apiKey = secretStore is not null && !string.IsNullOrWhiteSpace(context.Agent.CredentialSecretId)
+            ? await secretStore.GetSecretAsync(context.Agent.CredentialSecretId, cancellationToken)
+            : null;
+
+        if (string.IsNullOrEmpty(apiKey))
+        {
+            yield return new AgentEvent(AgentEventKind.Error, context.Agent.Handle, "Anthropic API key is missing or vault is locked.", IsError: true);
+            yield break;
+        }
+
+        var messages = new List<object>();
+        foreach (var m in context.History)
+            messages.Add(new { role = m.SenderRole == "user" ? "user" : "assistant", content = m.Content });
+        messages.Add(new { role = "user", content = context.Prompt });
+
+        for (var step = 0; step < MaxToolIterations; step++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            req.Headers.Add("x-api-key", apiKey);
+            req.Headers.Add("anthropic-version", "2023-06-01");
+            req.Content = JsonContent.Create(new
+            {
+                model = context.Agent.ModelOrCommand,
+                max_tokens = 4096,
+                system = context.Agent.SystemPrompt ?? "You are a helpful software engineering agent.",
+                messages
+            });
+
+            using var resp = await http.SendAsync(req, cancellationToken);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var err = await resp.Content.ReadAsStringAsync(cancellationToken);
+                yield return new AgentEvent(AgentEventKind.Error, context.Agent.Handle, $"Anthropic HTTP {(int)resp.StatusCode}: {err}", IsError: true);
+                yield break;
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var contentBlocks = doc.RootElement.GetProperty("content");
+
+            var toolResults = new List<object>();
+            foreach (var block in contentBlocks.EnumerateArray())
+            {
+                var type = block.GetProperty("type").GetString();
+                if (type == "text")
+                {
+                    yield return new AgentEvent(AgentEventKind.TextDelta, context.Agent.Handle, block.GetProperty("text").GetString());
+                }
+                else if (type == "tool_use")
+                {
+                    var id = block.GetProperty("id").GetString() ?? "";
+                    var toolName = block.GetProperty("name").GetString() ?? "";
+                    var input = block.GetProperty("input");
+
+                    if (toolName == "delegate_to_agent")
+                    {
+                        var target = input.GetProperty("target_handle").GetString()?.TrimStart('@').ToLowerInvariant() ?? "";
+                        var handoffMsg = input.GetProperty("message").GetString() ?? "";
+                        yield return new AgentEvent(AgentEventKind.AgentHandoff, context.Agent.Handle, Text: handoffMsg, TargetAgentHandle: target);
+                        toolResults.Add(new { type = "tool_result", tool_use_id = id, content = $"Handoff queued for @{target}." });
+                    }
+                    else
+                    {
+                        yield return new AgentEvent(AgentEventKind.ToolCallStarted, context.Agent.Handle, ToolName: toolName, ToolInput: input.GetRawText());
+                        var res = await toolExecutor.ExecuteAsync(context.WorkspacePath, context.Agent, toolName, input, context.ApprovalHandler, cancellationToken);
+                        yield return new AgentEvent(AgentEventKind.ToolCallCompleted, context.Agent.Handle, Text: res.Output, ToolName: toolName, IsError: !res.Succeeded);
+                        toolResults.Add(new { type = "tool_result", tool_use_id = id, content = res.Output, is_error = !res.Succeeded });
+                    }
+                }
+            }
+
+            if (toolResults.Count == 0)
+            {
+                yield return new AgentEvent(AgentEventKind.Completed, context.Agent.Handle);
+                yield break;
+            }
+
+            messages.Add(new { role = "assistant", content = JsonSerializer.Deserialize<object>(contentBlocks.GetRawText())! });
+            messages.Add(new { role = "user", content = toolResults });
+        }
+
+        yield return new AgentEvent(AgentEventKind.Error, context.Agent.Handle, "Reached maximum tool-call iterations.", IsError: true);
+    }
+}
