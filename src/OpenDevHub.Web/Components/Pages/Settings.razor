@@ -12,336 +12,400 @@
 @inject HubSessionState SessionState
 @inject IJSRuntime JS
 
-<MudContainer MaxWidth="MaxWidth.Large" Class="pa-4">
-    <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
-        <div>
-            <MudText Typo="Typo.h5" Style="font-weight:700;">Settings</MudText>
-            <MudText Typo="Typo.caption" Color="Color.Secondary">Open Dev Hub @_currentHubVersion</MudText>
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+    <!-- Left Settings Navigation Sidebar (matches Chat.razor left sidebar) -->
+    <aside class="odh-sidebar">
+        <div style="padding:4px 8px 10px; font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
+            Settings
         </div>
 
-        <div class="d-flex align-center gap-2">
+        <div style="display:flex; flex-direction:column; gap:4px; flex:1;">
+            <div class="odh-session-row @(_activeTab == "agents" ? "active" : "")" @onclick="@(() => _activeTab = "agents")">
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.SmartToy" Size="Size.Small" Style="font-size:16px;" />
+                    <span>Agents &amp; CLIs</span>
+                </span>
+                <span class="odh-session-age">@_profiles.Count</span>
+            </div>
+
+            <div class="odh-session-row @(_activeTab == "credentials" ? "active" : "")" @onclick="@(() => _activeTab = "credentials")">
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.VpnKey" Size="Size.Small" Style="font-size:16px;" />
+                    <span>Credentials &amp; Vault</span>
+                </span>
+                <span class="odh-session-age">@_secrets.Count</span>
+            </div>
+
+            <div class="odh-session-row @(_activeTab == "environments" ? "active" : "")" @onclick="@(() => _activeTab = "environments")">
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Build" Size="Size.Small" Style="font-size:16px;" />
+                    <span>Environments</span>
+                </span>
+            </div>
+
+            <div class="odh-session-row @(_activeTab == "workspaces" ? "active" : "")" @onclick="@(() => _activeTab = "workspaces")">
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:16px;" />
+                    <span>Workspaces</span>
+                </span>
+                <span class="odh-session-age">@_workspaces.Count</span>
+            </div>
+        </div>
+
+        <!-- Hub Version & Self-Update Card pinned at bottom -->
+        <div style="border-top:1px solid #202d3f; padding-top:10px; display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:#8a9bb0; padding:0 4px;">
+                <span>Open Dev Hub</span>
+                <span style="font-family:monospace; color:#6ee7b7;">@_currentHubVersion</span>
+            </div>
+
             @if (_hubUpdate is { UpdateAvailable: true })
             {
-                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" Disabled="_isUpdatingHub" OnClick="ApplyHubUpdateAsync">
-                    @(_isUpdatingHub ? "Updating & Restarting…" : $"Update to {_hubUpdate.LatestVersion} & Restart")
-                </MudButton>
+                <button class="odh-send-pill" style="width:100%;" disabled="@_isUpdatingHub" @onclick="ApplyHubUpdateAsync">
+                    @(_isUpdatingHub ? "Updating & Restarting…" : $"Update to {_hubUpdate.LatestVersion}")
+                </button>
             }
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_isCheckingHubUpdate" OnClick="CheckHubUpdateAsync">
-                @(_isCheckingHubUpdate ? "Checking…" : "Check Hub Updates")
-            </MudButton>
+
+            <button class="odh-new-btn" style="justify-content:center; background:transparent; color:#b8c6d8; border-color:#202d3f;"
+                    disabled="@_isCheckingHubUpdate" @onclick="CheckHubUpdateAsync">
+                <MudIcon Icon="@Icons.Material.Outlined.Refresh" Size="Size.Small" Style="font-size:15px;" />
+                <span>@(_isCheckingHubUpdate ? "Checking…" : "Check Hub Updates")</span>
+            </button>
         </div>
-    </div>
+    </aside>
 
-    @if (!string.IsNullOrEmpty(_statusMessage))
-    {
-        <MudAlert Severity="@(_statusIsError ? Severity.Error : Severity.Success)" Dense="true" Class="mb-3">@_statusMessage</MudAlert>
-    }
-
-    <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
-        <!-- TAB 1: AGENTS -->
-        <MudTabPanel Text="Agents" Icon="@Icons.Material.Outlined.SmartToy">
-            <!-- STEP 1 & 2: Download CLI & Sign In -->
-            <MudPaper Class="pa-4 mb-4" Outlined="true">
-                <div class="d-flex align-center justify-space-between mb-3 flex-wrap gap-2">
-                    <div>
-                        <MudText Typo="Typo.subtitle1" Style="font-weight:600;">1. Download &amp; Sign In to AI CLIs</MudText>
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Install a CLI on this VM, click Sign In to authenticate it, then create an Agent Profile below.</MudText>
-                    </div>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_isCheckingCliUpdates" OnClick="CheckCliUpdatesAsync">
-                        @(_isCheckingCliUpdates ? "Checking…" : "Check for Updates")
-                    </MudButton>
+    <!-- Right Recessed Slate-Midnight Canvas (matches Chat.razor canvas) -->
+    <section class="odh-canvas-frame" style="overflow-y:auto; padding:22px 26px;">
+        <div style="width:100%; max-width:960px; margin:0 auto; display:flex; flex-direction:column; gap:18px;">
+            @if (!string.IsNullOrEmpty(_statusMessage))
+            {
+                <div style="padding:10px 14px; border-radius:9px; font-size:13px; border:1px solid @(_statusIsError ? "rgba(239,68,68,0.45)" : "rgba(16,185,129,0.4)"); background:@(_statusIsError ? "rgba(239,68,68,0.1)" : "rgba(16,185,129,0.1)"); color:@(_statusIsError ? "#fca5a5" : "#6ee7b7");">
+                    @_statusMessage
                 </div>
+            }
 
-                <MudGrid Spacing="2">
-                    @foreach (var cli in _aiCliStatuses)
-                    {
-                        <MudItem xs="12" md="6">
-                            <MudPaper Class="pa-3" Outlined="true" Style="background:#0a0f16;">
-                                <div class="d-flex align-center justify-space-between mb-1">
-                                    <MudText Typo="Typo.subtitle2"><strong>@cli.Module.Name</strong></MudText>
+            @if (_activeTab == "agents")
+            {
+                <!-- 1. AI CLI Downloader & Inline Login -->
+                <div class="odh-agent-card" style="padding:16px; gap:12px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <div style="font-size:15px; font-weight:600; color:#eef3f8;">1. Download &amp; Sign In to AI CLIs</div>
+                            <div style="font-size:12.5px; color:#8a9bb0; margin-top:2px;">Install a CLI on this VM, sign in inline, then create an Agent Profile below.</div>
+                        </div>
+                        <button class="odh-inline-select" style="padding:6px 11px;" disabled="@_isCheckingCliUpdates" @onclick="CheckCliUpdatesAsync">
+                            @(_isCheckingCliUpdates ? "Checking…" : "Check CLI Updates")
+                        </button>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                        @foreach (var cli in _aiCliStatuses)
+                        {
+                            <div style="background:#0a0f16; border:1px solid #202d3f; border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                    <strong style="font-size:13px; color:#eef3f8;">@cli.Module.Name</strong>
                                     @if (cli.UpdateAvailable)
                                     {
-                                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled">
+                                        <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.16); color:#fcd34d; border:1px solid rgba(245,158,11,0.35);">
                                             Update: @cli.LatestVersion
-                                        </MudChip>
+                                        </span>
                                     }
                                     else if (cli.IsInstalled)
                                     {
-                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">
+                                        <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35);">
                                             @cli.InstalledVersion
-                                        </MudChip>
+                                        </span>
                                     }
                                     else
                                     {
-                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Not Installed</MudChip>
+                                        <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:#131b26; color:#8a9bb0; border:1px solid #202d3f;">
+                                            Not Installed
+                                        </span>
                                     }
                                 </div>
-                                <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;" Class="mb-2">@cli.Module.Description</MudText>
-                                <div class="d-flex align-center gap-2 flex-wrap">
-                                    <MudButton Size="Size.Small" Variant="@(cli.UpdateAvailable || !cli.IsInstalled ? Variant.Filled : Variant.Outlined)"
-                                               Color="@(cli.UpdateAvailable ? Color.Warning : Color.Primary)"
-                                               Disabled="_isInstallingEnv"
-                                               OnClick="@(() => InstallModuleAsync(cli.Module))">
+
+                                <div style="font-size:12px; color:#8a9bb0; line-height:1.4;">@cli.Module.Description</div>
+
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:auto;">
+                                    <button class="@(cli.UpdateAvailable || !cli.IsInstalled ? "odh-send-pill" : "odh-inline-select")"
+                                            style="padding:5px 10px; font-size:12px;"
+                                            disabled="@_isInstallingEnv"
+                                            @onclick="@(() => InstallModuleAsync(cli.Module))">
                                         @(cli.UpdateAvailable ? "Update" : cli.IsInstalled ? "Reinstall" : "Download & Install")
-                                    </MudButton>
+                                    </button>
                                     @if (cli.IsInstalled && !string.IsNullOrWhiteSpace(cli.Module.AuthHint))
                                     {
-                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Secondary"
-                                                   OnClick="@(() => StartInlineCliLoginAsync(cli.Module))">
+                                        <button class="odh-inline-select" style="padding:5px 10px; color:#38bdf8; border-color:rgba(56,189,248,0.35);"
+                                                @onclick="@(() => StartInlineCliLoginAsync(cli.Module))">
                                             2. Sign In (@cli.Module.AuthHint)
-                                        </MudButton>
+                                        </button>
                                     }
                                     @if (cli.IsInstalled && cli.Module.Id.StartsWith("cli-", StringComparison.Ordinal))
                                     {
-                                        <MudButton Size="Size.Small" Variant="Variant.Text"
-                                                   OnClick="@(() => SelectPresetForForm(cli.Module.Id[4..]))">
+                                        <button class="odh-inline-select" style="padding:5px 10px; color:#6ee7b7;"
+                                                @onclick="@(() => SelectPresetForForm(cli.Module.Id[4..]))">
                                             3. Use in Form ↓
-                                        </MudButton>
+                                        </button>
                                     }
                                 </div>
-                            </MudPaper>
-                        </MudItem>
+                            </div>
+                        }
+                    </div>
+
+                    @if (_installLogs.Count > 0)
+                    {
+                        <div style="background:#070a0f; border:1px solid #202d3f; border-radius:8px; padding:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#b8c6d8; max-height:200px; overflow:auto;">
+                            @foreach (var line in _installLogs)
+                            {
+                                <div>@line</div>
+                            }
+                        </div>
                     }
-                </MudGrid>
+
+                    @if (_activeCliLoginModule is not null)
+                    {
+                        <div style="background:#070a0f; border:1px solid rgba(16,185,129,0.45); border-radius:10px; padding:12px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                                <span style="font-size:13px; font-weight:600; color:#6ee7b7;">
+                                    Sign In: @_activeCliLoginModule.Name (<code>@_activeCliLoginModule.AuthHint</code>)
+                                </span>
+                                <button class="odh-inline-select" @onclick="CloseInlineCliLoginAsync">Close</button>
+                            </div>
+                            <div id="odh-cli-login-term" style="height:280px; width:100%; overflow:hidden; border-radius:6px;"></div>
+                            <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+                                <span style="font-size:11.5px; color:#8a9bb0;">Click inside the terminal to use ↑/↓ and Enter directly, or tap:</span>
+                                <div style="flex:1;"></div>
+                                <button class="odh-inline-select" @onclick="@(() => SendCliLoginRawAsync("\r"))">Enter</button>
+                                <button class="odh-inline-select" @onclick="@(() => SendCliLoginRawAsync("\u0003"))">Ctrl+C</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <!-- 2. Create Agent Profile -->
+                <div class="odh-agent-card" style="padding:16px; gap:12px;">
+                    <div style="font-size:15px; font-weight:600; color:#eef3f8;">2. Create Agent Profile</div>
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="AgentDriverKind" Value="_driver" ValueChanged="OnDriverChanged" Label="Connection Type" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper (agy, claude, gemini, codex)</MudSelectItem>
+                                <MudSelectItem Value="AgentDriverKind.OpenAiCompatible">OpenAI / OpenRouter API</MudSelectItem>
+                                <MudSelectItem Value="AgentDriverKind.Anthropic">Anthropic API</MudSelectItem>
+                                <MudSelectItem Value="AgentDriverKind.LocalOllama">Local Ollama</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                        @if (_driver == AgentDriverKind.CliWrapper)
+                        {
+                            <MudItem xs="12" sm="4">
+                                <MudSelect T="string" Value="_cliPresetId" ValueChanged="OnPresetChanged" Label="CLI Preset" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    @foreach (var preset in CliAgentPresets.All)
+                                    {
+                                        <MudSelectItem Value="@preset.Id">@preset.Name (@preset.Command)</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                        }
+                        <MudItem xs="12" sm="4"><MudTextField @bind-Value="_handle" Label="Handle (e.g. agy, coder)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        <MudItem xs="12" sm="4"><MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="string" @bind-Value="_modelOrCommand" Label="Model" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @foreach (var m in SelectedProviderCaps.Models)
+                                {
+                                    <MudSelectItem Value="@m">@m</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="string" @bind-Value="_defaultReasoning" Label="Default Reasoning" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @foreach (var r in SelectedProviderCaps.ReasoningLevels)
+                                {
+                                    <MudSelectItem Value="@r">@r</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="ToolApprovalPolicy" @bind-Value="_policy" Label="Approval Policy" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem Value="ToolApprovalPolicy.AskOnWriteAndShell">Ask on Write &amp; Shell</MudSelectItem>
+                                <MudSelectItem Value="ToolApprovalPolicy.AutoApprove">Auto-Approve</MudSelectItem>
+                                <MudSelectItem Value="ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                        @if (_driver != AgentDriverKind.CliWrapper)
+                        {
+                            <MudItem xs="12" sm="4"><MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        }
+                        <MudItem xs="12" sm="4" Class="d-flex align-center gap-3">
+                            <MudCheckBox @bind-Value="_isCoordinator" Label="Coordinator" />
+                            <MudSpacer />
+                            <button class="odh-send-pill" @onclick="SaveProfileAsync">Save Agent</button>
+                        </MudItem>
+                    </MudGrid>
+                </div>
+
+                <!-- Configured Agents List -->
+                @if (_profiles.Count > 0)
+                {
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                        @foreach (var p in _profiles)
+                        {
+                            <div class="odh-agent-card" style="padding:13px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between;">
+                                    <span style="font-size:13.5px;"><strong>@@@p.Handle</strong> <span style="color:#8a9bb0;">· @p.Name</span></span>
+                                    <div style="display:flex; align-items:center; gap:6px;">
+                                        <span style="font-size:11px; padding:2px 7px; border-radius:999px; background:#192332; color:#8a9bb0;">@p.DriverKind</span>
+                                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error"
+                                                       title="Delete Agent" OnClick="@(() => DeleteProfileAsync(p.Id))" />
+                                    </div>
+                                </div>
+                                <div style="font-size:12px; color:#8a9bb0; font-family:monospace;">@p.ModelOrCommand</div>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                                    <span style="font-size:11px; padding:2px 7px; border-radius:6px; background:rgba(245,158,11,0.12); color:#fcd34d;">@p.ApprovalPolicy</span>
+                                    @if (p.IsCoordinator)
+                                    {
+                                        <span style="font-size:11px; padding:2px 7px; border-radius:6px; background:rgba(16,185,129,0.14); color:#6ee7b7;">Coordinator</span>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+            else if (_activeTab == "credentials")
+            {
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:14px;">
+                    <div class="odh-agent-card" style="padding:16px; gap:10px;">
+                        <div style="font-size:15px; font-weight:600; color:#eef3f8;">Git OAuth Device Flow</div>
+                        <div style="font-size:12px; color:#8a9bb0;">Connect GitHub or GitLab without manually creating Personal Access Tokens.</div>
+                        <MudSelect T="DeviceFlowProvider" @bind-Value="_dfProvider" Label="Provider" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="DeviceFlowProvider.GitHub">GitHub</MudSelectItem>
+                            <MudSelectItem Value="DeviceFlowProvider.GitLab">GitLab (Cloud or Self-Hosted)</MudSelectItem>
+                        </MudSelect>
+                        <MudTextField @bind-Value="_dfClientId" Label="OAuth App Client ID" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        @if (_dfProvider == DeviceFlowProvider.GitLab)
+                        {
+                            <MudTextField @bind-Value="_dfBaseUrl" Label="GitLab Base URL" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        }
+                        <div><button class="odh-send-pill" @onclick="StartDeviceFlowAsync">Start Device Flow</button></div>
+
+                        @if (_activeDeviceFlow is not null)
+                        {
+                            <div style="background:#0a0f16; border:1px solid rgba(16,185,129,0.4); border-radius:10px; padding:12px; margin-top:4px;">
+                                <div style="font-size:12px; color:#8a9bb0;">Open <a href="@_activeDeviceFlow.VerificationUri" target="_blank" style="color:#6ee7b7;">@_activeDeviceFlow.VerificationUri</a> and enter:</div>
+                                <div style="font-size:22px; font-family:monospace; font-weight:700; letter-spacing:0.12em; color:#eef3f8; margin:8px 0;">@_activeDeviceFlow.UserCode</div>
+                                <button class="odh-send-pill" @onclick="PollDeviceFlowAsync">Complete Authorization</button>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="odh-agent-card" style="padding:16px; gap:10px;">
+                        <div style="font-size:15px; font-weight:600; color:#eef3f8;">Encrypted AI API Keys</div>
+                        <div style="font-size:12px; color:#8a9bb0;">Stored write-only with AES-256-GCM encryption in your master-password vault.</div>
+                        <MudTextField @bind-Value="_secretProvider" Label="Provider Key (anthropic, openai, gemini)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudTextField @bind-Value="_secretLabel" Label="Label" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudTextField @bind-Value="_secretValue" Label="API Key (write-only)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <div><button class="odh-send-pill" @onclick="SaveApiKeyAsync">Save to Vault</button></div>
+
+                        @if (_secrets.Count > 0)
+                        {
+                            <div style="border-top:1px solid #202d3f; padding-top:8px; margin-top:4px; display:flex; flex-direction:column; gap:6px;">
+                                @foreach (var s in _secrets)
+                                {
+                                    <div style="display:flex; align-items:center; justify-content:space-between; font-size:12.5px; background:#0a0f16; padding:6px 10px; border-radius:7px;">
+                                        <span><strong>@s.Label</strong> <span style="color:#8a9bb0;">(@s.ProviderKey)</span> · <code>@s.MaskedHint</code></span>
+                                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteSecretAsync(s.Id))" />
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            else if (_activeTab == "environments")
+            {
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <div>
+                        <div style="font-size:15px; font-weight:600; color:#eef3f8;">VM Environments &amp; Toolchains</div>
+                        <div style="font-size:12.5px; color:#8a9bb0;">Shared multi-version host toolchains and optional desktop/mobile services.</div>
+                    </div>
+                    <button class="odh-inline-select" style="padding:6px 11px;" @onclick="RefreshEnvironmentsAsync">Refresh Status</button>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                    @foreach (var status in _envStatuses)
+                    {
+                        <div class="odh-agent-card" style="padding:13px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <strong style="font-size:13px;">@status.Module.Name</strong>
+                                <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:@(status.IsInstalled ? "rgba(16,185,129,0.14)" : "#192332"); color:@(status.IsInstalled ? "#6ee7b7" : "#8a9bb0");">
+                                    @(status.IsInstalled ? status.InstalledVersion : "Not Installed")
+                                </span>
+                            </div>
+                            <div style="font-size:12px; color:#8a9bb0; line-height:1.4;">@status.Module.Description</div>
+                            <div style="margin-top:auto;">
+                                <button class="@(status.IsInstalled ? "odh-inline-select" : "odh-send-pill")"
+                                        style="padding:5px 10px; font-size:12px;"
+                                        disabled="@_isInstallingEnv"
+                                        @onclick="@(() => InstallModuleAsync(status.Module))">
+                                    @(status.IsInstalled ? "Reinstall / Update" : "Install")
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
 
                 @if (_installLogs.Count > 0)
                 {
-                    <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#070a0f; font-family:monospace; font-size:12px; max-height:200px; overflow:auto;">
+                    <div style="background:#070a0f; border:1px solid #202d3f; border-radius:8px; padding:10px; font-family:monospace; font-size:12px; color:#b8c6d8; max-height:220px; overflow:auto;">
                         @foreach (var line in _installLogs)
                         {
                             <div>@line</div>
                         }
-                    </MudPaper>
+                    </div>
                 }
-
-                @if (_activeCliLoginModule is not null)
-                {
-                    <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#070a0f; border-color:#10b981 !important;">
-                        <div class="d-flex align-center justify-space-between mb-2">
-                            <MudText Typo="Typo.subtitle2" Style="color:#6ee7b7;">
-                                Sign In: @_activeCliLoginModule.Name (<code>@_activeCliLoginModule.AuthHint</code>)
-                            </MudText>
-                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="CloseInlineCliLoginAsync">Close</MudButton>
-                        </div>
-                        <div id="odh-cli-login-term" style="height:280px; width:100%; overflow:hidden; border-radius:6px;"></div>
-                        <div class="d-flex gap-2 mt-2 align-center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Click inside the terminal to use ↑/↓ and Enter directly, or tap keys:</MudText>
-                            <MudSpacer />
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendCliLoginRawAsync("\r"))">Enter</MudButton>
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => SendCliLoginRawAsync("\u0003"))">Ctrl+C</MudButton>
-                        </div>
-                    </MudPaper>
-                }
-            </MudPaper>
-
-            <MudPaper Class="pa-4 mb-4" Outlined="true">
-                <MudText Typo="Typo.subtitle1" Class="mb-3" Style="font-weight:600;">2. Add Agent Profile</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="4">
-                        <MudSelect T="AgentDriverKind" Value="_driver" ValueChanged="OnDriverChanged" Label="Connection Type" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper (agy, claude, gemini, codex)</MudSelectItem>
-                            <MudSelectItem Value="AgentDriverKind.OpenAiCompatible">OpenAI / OpenRouter API</MudSelectItem>
-                            <MudSelectItem Value="AgentDriverKind.Anthropic">Anthropic API</MudSelectItem>
-                            <MudSelectItem Value="AgentDriverKind.LocalOllama">Local Ollama</MudSelectItem>
-                        </MudSelect>
-                    </MudItem>
-                    @if (_driver == AgentDriverKind.CliWrapper)
-                    {
-                        <MudItem xs="12" sm="4">
-                            <MudSelect T="string" Value="_cliPresetId" ValueChanged="OnPresetChanged" Label="CLI Preset" Variant="Variant.Outlined" Margin="Margin.Dense">
-                                @foreach (var preset in CliAgentPresets.All)
-                                {
-                                    <MudSelectItem Value="@preset.Id">@preset.Name (@preset.Command)</MudSelectItem>
-                                }
-                            </MudSelect>
-                        </MudItem>
-                    }
-                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_handle" Label="Handle (e.g. agy, coder)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudSelect T="string" @bind-Value="_modelOrCommand" Label="Model" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            @foreach (var m in SelectedProviderCaps.Models)
-                            {
-                                <MudSelectItem Value="@m">@m</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudSelect T="string" @bind-Value="_defaultReasoning" Label="Default Reasoning" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            @foreach (var r in SelectedProviderCaps.ReasoningLevels)
-                            {
-                                <MudSelectItem Value="@r">@r</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudSelect T="ToolApprovalPolicy" @bind-Value="_policy" Label="Approval Policy" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            <MudSelectItem Value="ToolApprovalPolicy.AskOnWriteAndShell">Ask on Write &amp; Shell</MudSelectItem>
-                            <MudSelectItem Value="ToolApprovalPolicy.AutoApprove">Auto-Approve</MudSelectItem>
-                            <MudSelectItem Value="ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
-                        </MudSelect>
-                    </MudItem>
-                    @if (_driver != AgentDriverKind.CliWrapper)
-                    {
-                        <MudItem xs="12" sm="4"><MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    }
-                    <MudItem xs="12" sm="4" Class="d-flex align-center gap-3">
-                        <MudCheckBox @bind-Value="_isCoordinator" Label="Coordinator Agent" />
-                        <MudSpacer />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveProfileAsync">Save Agent</MudButton>
-                    </MudItem>
-                </MudGrid>
-            </MudPaper>
-
-            <MudGrid Spacing="2">
-                @foreach (var p in _profiles)
-                {
-                    <MudItem xs="12" md="6">
-                        <MudPaper Class="pa-3" Outlined="true">
-                            <div class="d-flex align-center justify-space-between mb-1">
-                                <MudText Typo="Typo.subtitle1"><strong>@@@p.Handle</strong> · @p.Name</MudText>
-                                <MudChip T="string" Size="Size.Small">@p.DriverKind</MudChip>
-                            </div>
-                            <MudText Typo="Typo.body2" Color="Color.Secondary">Model/Cmd: <code>@p.ModelOrCommand</code></MudText>
-                            <div class="d-flex gap-1 mt-2">
-                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@p.ApprovalPolicy</MudChip>
-                                @if (p.IsCoordinator) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Coordinator</MudChip> }
-                            </div>
-                        </MudPaper>
-                    </MudItem>
-                }
-            </MudGrid>
-        </MudTabPanel>
-
-        <!-- TAB 2: CREDENTIALS & VAULT -->
-        <MudTabPanel Text="Credentials & Vault" Icon="@Icons.Material.Filled.VpnKey">
-            <MudGrid Spacing="3">
-                <MudItem xs="12" md="6">
-                    <MudPaper Class="pa-4" Outlined="true">
-                        <MudText Typo="Typo.subtitle1" Class="mb-2">Git OAuth Device Flow</MudText>
-                        <MudSelect T="DeviceFlowProvider" @bind-Value="_dfProvider" Label="Provider" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2">
-                            <MudSelectItem Value="DeviceFlowProvider.GitHub">GitHub</MudSelectItem>
-                            <MudSelectItem Value="DeviceFlowProvider.GitLab">GitLab (Cloud or Self-Hosted)</MudSelectItem>
-                        </MudSelect>
-                        <MudTextField @bind-Value="_dfClientId" Label="OAuth App Client ID" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-                        @if (_dfProvider == DeviceFlowProvider.GitLab)
-                        {
-                            <MudTextField @bind-Value="_dfBaseUrl" Label="GitLab Base URL" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-                        }
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="StartDeviceFlowAsync">Start Device Flow</MudButton>
-
-                        @if (_activeDeviceFlow is not null)
-                        {
-                            <MudAlert Severity="Severity.Info" Class="mt-3">
-                                <div>Open <MudLink Href="@_activeDeviceFlow.VerificationUri" Target="_blank">@_activeDeviceFlow.VerificationUri</MudLink> and enter:</div>
-                                <MudText Typo="Typo.h5" Style="font-family:monospace; letter-spacing:0.12em;" Class="my-2">@_activeDeviceFlow.UserCode</MudText>
-                                <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="PollDeviceFlowAsync">Complete Authorization</MudButton>
-                            </MudAlert>
-                        }
-                    </MudPaper>
-                </MudItem>
-
-                <MudItem xs="12" md="6">
-                    <MudPaper Class="pa-4" Outlined="true">
-                        <MudText Typo="Typo.subtitle1" Class="mb-2">Add Encrypted AI API Key</MudText>
-                        <MudTextField @bind-Value="_secretProvider" Label="Provider Key (e.g. anthropic, openai, gemini)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-                        <MudTextField @bind-Value="_secretLabel" Label="Label" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-                        <MudTextField @bind-Value="_secretValue" Label="API Key (write-only)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="SaveApiKeyAsync">Save to Vault</MudButton>
-
-                        <MudDivider Class="my-3" />
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stored Vault Secrets (AES-256-GCM)</MudText>
-                        @foreach (var s in _secrets)
-                        {
-                            <div class="d-flex align-center justify-space-between py-1">
-                                <span><strong>@s.Label</strong> (@s.ProviderKey) · <code>@s.MaskedHint</code></span>
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteSecretAsync(s.Id))" />
-                            </div>
-                        }
-                    </MudPaper>
-                </MudItem>
-            </MudGrid>
-        </MudTabPanel>
-
-        <!-- TAB 3: ENVIRONMENTS / TOOLCHAINS -->
-        <MudTabPanel Text="Environments" Icon="@Icons.Material.Filled.Build">
-            <div class="d-flex justify-end mb-3">
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="RefreshEnvironmentsAsync">Refresh Status</MudButton>
-            </div>
-            <MudGrid Spacing="2">
-                @foreach (var status in _envStatuses)
-                {
-                    <MudItem xs="12" md="6">
-                        <MudPaper Class="pa-3" Outlined="true">
-                            <div class="d-flex align-center justify-space-between mb-1">
-                                <MudText Typo="Typo.subtitle1"><strong>@status.Module.Name</strong></MudText>
-                                <MudChip T="string" Size="Size.Small" Color="@(status.IsInstalled ? Color.Success : Color.Default)">
-                                    @(status.IsInstalled ? status.InstalledVersion : "Not Installed")
-                                </MudChip>
-                            </div>
-                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@status.Module.Description</MudText>
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_isInstallingEnv"
-                                       OnClick="@(() => InstallModuleAsync(status.Module))">
-                                @(status.IsInstalled ? "Reinstall / Update" : "Install")
-                            </MudButton>
-                        </MudPaper>
-                    </MudItem>
-                }
-            </MudGrid>
-
-            @if (_installLogs.Count > 0)
-            {
-                <MudPaper Class="pa-3 mt-3" Outlined="true" Style="background:#0b0d12; font-family:monospace; font-size:12px; max-height:240px; overflow:auto;">
-                    @foreach (var line in _installLogs)
-                    {
-                        <div>@line</div>
-                    }
-                </MudPaper>
             }
-        </MudTabPanel>
-
-        <!-- TAB 4: WORKSPACES -->
-        <MudTabPanel Text="Workspaces" Icon="@Icons.Material.Filled.FolderCopy">
-            <MudPaper Class="pa-4 mb-4" Outlined="true">
-                <div class="d-flex align-center justify-space-between mb-2">
-                    <MudText Typo="Typo.subtitle1">Clone Repository into ~/workspaces/&lt;owner&gt;/&lt;repo&gt;</MudText>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="ScanWorkspacesAsync">Scan ~/workspaces</MudButton>
+            else if (_activeTab == "workspaces")
+            {
+                <div class="odh-agent-card" style="padding:16px; gap:12px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <div style="font-size:15px; font-weight:600; color:#eef3f8;">Clone Repository</div>
+                            <div style="font-size:12px; color:#8a9bb0;">Cloned into <code>~/workspaces/&lt;owner&gt;/&lt;repo&gt;</code>.</div>
+                        </div>
+                        <button class="odh-inline-select" style="padding:6px 11px;" @onclick="ScanWorkspacesAsync">Scan ~/workspaces</button>
+                    </div>
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneOwner" Label="Owner / Org" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneRepo" Label="Repo Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        <MudItem xs="12" sm="4"><MudTextField @bind-Value="_cloneUrl" Label="Git Clone URL" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                        <MudItem xs="12" sm="2" Class="d-flex align-center">
+                            <button class="odh-send-pill" style="width:100%;" @onclick="CloneRepoAsync">Clone</button>
+                        </MudItem>
+                    </MudGrid>
                 </div>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneOwner" Label="Owner / Org" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="3"><MudTextField @bind-Value="_cloneRepo" Label="Repo Name" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="4"><MudTextField @bind-Value="_cloneUrl" Label="Git Clone URL" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
-                    <MudItem xs="12" sm="2" Class="d-flex align-center">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="CloneRepoAsync">Clone</MudButton>
-                    </MudItem>
-                </MudGrid>
-            </MudPaper>
 
-            <MudGrid Spacing="2">
-                @foreach (var ws in _workspaces)
-                {
-                    <MudItem xs="12" md="6">
-                        <MudPaper Class="pa-3" Outlined="true">
-                            <div class="d-flex align-center justify-space-between">
-                                <MudText Typo="Typo.subtitle1"><strong>@ws.Owner / @ws.Name</strong></MudText>
-                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => SessionState.SetActiveWorkspace(ws))">Set Active</MudButton>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                    @foreach (var ws in _workspaces)
+                    {
+                        <div class="odh-agent-card" style="padding:13px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between;">
+                                <strong style="font-size:13.5px;">@ws.Owner / @ws.Name</strong>
+                                <button class="odh-inline-select" style="color:#6ee7b7;" @onclick="@(() => SessionState.SetActiveWorkspace(ws))">Set Active</button>
                             </div>
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@ws.LocalPath</MudText>
+                            <div style="font-size:11.5px; color:#8a9bb0; font-family:monospace;">@ws.LocalPath</div>
                             @if (ws.CompanionWorkspaceIds.Count > 0)
                             {
-                                <MudText Typo="Typo.caption" Color="Color.Info" Style="display:block;">
-                                    Companions: @string.Join(", ", ws.CompanionWorkspaceIds)
-                                </MudText>
+                                <div style="font-size:11.5px; color:#38bdf8;">Companions: @string.Join(", ", ws.CompanionWorkspaceIds)</div>
                             }
-                        </MudPaper>
-                    </MudItem>
-                }
-            </MudGrid>
-        </MudTabPanel>
-    </MudTabs>
-</MudContainer>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+</div>
 
 @code {
+    private string _activeTab = "agents";
     private string? _statusMessage;
     private bool _statusIsError;
     private string _currentHubVersion = "v0.1.0";
@@ -409,7 +473,6 @@
         _secrets = await Vault.ListMetadataAsync();
         _workspaces = await Workspaces.ListAsync();
 
-        // Detect installed AI CLIs directly on the Blazor sync context (~30ms, no network)
         _aiCliStatuses = await EnvManager.GetStatusesByCategoryAsync(ModuleCategory.AiTool, checkForUpdates: false);
         _envStatuses = await EnvManager.GetAllStatusesAsync(checkForUpdates: false);
     }
@@ -457,6 +520,13 @@
         _profiles = await AgentStore.ListProfilesAsync();
         _handle = _name = "";
         Notify("Saved agent profile.");
+    }
+
+    private async Task DeleteProfileAsync(string id)
+    {
+        await AgentStore.DeleteProfileAsync(id);
+        _profiles = await AgentStore.ListProfilesAsync();
+        Notify("Deleted agent profile.");
     }
 
     private async Task StartDeviceFlowAsync()

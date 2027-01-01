@@ -178,6 +178,9 @@ public sealed class AgentModuleTests : IDisposable
 
         Assert.Equal(ToolApprovalPolicy.ReadOnly, observedPolicy);
         Assert.Contains("[PLAN MODE]", observedSystemPrompt);
+
+        Assert.True(await store.DeleteProfileAsync("c1"));
+        Assert.Empty(await store.ListProfilesAsync());
     }
 
     [Fact]

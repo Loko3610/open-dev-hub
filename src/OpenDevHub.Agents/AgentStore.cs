@@ -86,6 +86,15 @@ public sealed class AgentStore
         return list;
     }
 
+    public async Task<bool> DeleteProfileAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM AgentProfiles WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
     public async Task<AgentSession> CreateSessionAsync(
         string workspaceId,
         string title,
