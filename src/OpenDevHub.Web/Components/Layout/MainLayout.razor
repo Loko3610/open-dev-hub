@@ -1,0 +1,105 @@
+@inherits LayoutComponentBase
+@inject WorkspaceRegistry Workspaces
+@inject MasterVaultService Vault
+@inject HubSessionState SessionState
+@inject NavigationManager Navigation
+
+<MudThemeProvider IsDarkMode="true" Theme="_theme" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="1" Dense="true">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="ToggleDrawer" />
+        <MudText Typo="Typo.subtitle1" Class="ml-2 mr-4" Style="font-weight:600;">Open Dev Hub</MudText>
+
+        @if (_workspaces.Count > 0)
+        {
+            <MudSelect T="string" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Value="@SessionState.ActiveWorkspace?.Id" ValueChanged="OnWorkspaceChanged"
+                       Style="max-width: 280px;">
+                @foreach (var ws in _workspaces)
+                {
+                    <MudSelectItem Value="@ws.Id">@ws.Owner / @ws.Name</MudSelectItem>
+                }
+            </MudSelect>
+        }
+        else
+        {
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">No workspaces yet</MudChip>
+        }
+
+        <MudSpacer />
+
+        <MudTooltip Text="Settings (Agents, Credentials, Environments, Workspaces)">
+            <MudIconButton Icon="@Icons.Material.Filled.Settings" Color="Color.Inherit" Href="/settings" />
+        </MudTooltip>
+
+        <form method="post" action="/auth/lock" style="display:inline;">
+            <MudTooltip Text="Lock Vault & Sign Out">
+                <MudButton ButtonType="ButtonType.Submit" Size="Size.Small" Variant="Variant.Outlined"
+                           Color="@(Vault.IsUnlocked ? Color.Success : Color.Warning)"
+                           StartIcon="@(Vault.IsUnlocked ? Icons.Material.Filled.LockOpen : Icons.Material.Filled.Lock)"
+                           Class="ml-2">
+                    @(Vault.IsUnlocked ? "Vault Unlocked" : "Locked")
+                </MudButton>
+            </MudTooltip>
+        </form>
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Variant="DrawerVariant.Responsive">
+        <MudNavMenu Class="pt-2">
+            <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Chat">AI Chat</MudNavLink>
+            <MudNavLink Href="/git" Disabled="true" Icon="@Icons.Material.Filled.AccountTree">Git &amp; PRs (Area 2)</MudNavLink>
+            <MudNavLink Href="/terminal" Disabled="true" Icon="@Icons.Material.Filled.Terminal">Terminal (Area 3)</MudNavLink>
+            <MudNavLink Href="/editor" Disabled="true" Icon="@Icons.Material.Filled.Code">Code Editor (Area 4)</MudNavLink>
+            <MudNavLink Href="/desktop" Disabled="true" Icon="@Icons.Material.Filled.DesktopWindows">Desktop / Android (Area 5)</MudNavLink>
+        </MudNavMenu>
+    </MudDrawer>
+
+    <MudMainContent Style="height: 100vh; display: flex; flex-direction: column;">
+        <div style="flex: 1; min-height: 0; overflow-y: auto;">
+            @Body
+        </div>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private bool _drawerOpen = true;
+    private IReadOnlyList<WorkspaceRecord> _workspaces = [];
+
+    private readonly MudTheme _theme = new()
+    {
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#7c6df2",
+            Secondary = "#2dd4bf",
+            Background = "#12141a",
+            Surface = "#1b1e27",
+            AppbarBackground = "#1b1e27",
+            DrawerBackground = "#1b1e27"
+        }
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Vault.IsUnlocked)
+        {
+            Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
+
+        _workspaces = await Workspaces.ListAsync();
+        if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
+            SessionState.SetActiveWorkspace(_workspaces[0]);
+    }
+
+    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+
+    private void OnWorkspaceChanged(string workspaceId)
+    {
+        var found = _workspaces.FirstOrDefault(w => w.Id == workspaceId);
+        SessionState.SetActiveWorkspace(found);
+    }
+}

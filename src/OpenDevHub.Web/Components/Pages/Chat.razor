@@ -1,0 +1,255 @@
+@page "/"
+@attribute [Authorize]
+@inject AgentStore AgentStore
+@inject AgentOrchestrator Orchestrator
+@inject HubSessionState SessionState
+
+<div style="height:100%; display:flex; min-height:0;">
+    <!-- Main Chat Column -->
+    <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; padding:16px;">
+        <MudPaper Class="pa-3 d-flex align-center flex-wrap gap-2" Elevation="1">
+            <MudText Typo="Typo.subtitle2" Color="Color.Secondary">Active Agents:</MudText>
+            @if (_profiles.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Warning">
+                    No agents configured yet. Open <MudLink Href="/settings">Settings → Agents</MudLink> to add one.
+                </MudText>
+            }
+            else
+            {
+                @foreach (var p in _profiles)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="@(p.IsCoordinator ? Color.Primary : Color.Default)"
+                             OnClick="@(() => InsertMention(p.Handle))">
+                        @@@p.Handle (@p.Name)
+                    </MudChip>
+                }
+            }
+            <MudSpacer />
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="NewSessionAsync" StartIcon="@Icons.Material.Filled.Add">
+                New Session
+            </MudButton>
+            <MudTooltip Text="Toggle Running Agents Panel">
+                <MudIconButton Icon="@Icons.Material.Filled.ViewSidebar" Size="Size.Small"
+                               Color="@(_showActivityPanel ? Color.Primary : Color.Default)"
+                               OnClick="@(() => _showActivityPanel = !_showActivityPanel)" />
+            </MudTooltip>
+        </MudPaper>
+
+        <MudPaper Class="pa-4" Elevation="1" Style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
+            @foreach (var item in _timeline)
+            {
+                @if (item.Kind == AgentEventKind.AgentHandoff)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Class="align-self-center">
+                        ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle: @item.Text
+                    </MudChip>
+                }
+                else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
+                {
+                    <MudPaper Class="pa-2" Outlined="true" Style="font-family:monospace; font-size:12px; background:#12141a;">
+                        <strong>[@item.AgentHandle] @item.ToolName</strong>: @(item.Text ?? item.ToolInput)
+                    </MudPaper>
+                }
+                else
+                {
+                    <MudPaper Class="pa-3" Outlined="true"
+                              Style="@(item.AgentHandle == "user" ? "align-self:flex-end; background:#7c6df2; color:#fff; max-width:75%;" : "max-width:85%;")">
+                        <MudText Typo="Typo.caption" Style="opacity:0.75;">@@@item.AgentHandle</MudText>
+                        <MudText Typo="Typo.body2" Style="white-space:pre-wrap;">@item.Text</MudText>
+                    </MudPaper>
+                }
+            }
+
+            @if (_pendingApproval is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    <MudText Typo="Typo.subtitle2">Tool Approval Required (@@@_pendingApproval.AgentHandle)</MudText>
+                    <MudText Typo="Typo.body2" Style="font-family:monospace;" Class="my-2">@_pendingApproval.ToolName: @_pendingApproval.Summary</MudText>
+                    <div class="d-flex gap-2">
+                        <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" OnClick="@(() => ResolveApproval(true))">Approve</MudButton>
+                        <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" OnClick="@(() => ResolveApproval(false))">Deny</MudButton>
+                    </div>
+                </MudAlert>
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-3 d-flex gap-2 align-center" Elevation="1">
+            <MudTextField @bind-Value="_prompt" Placeholder="@("Message the room (use @handle to target a specific agent)...")"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" Disabled="_isRunning" />
+            @if (_isRunning)
+            {
+                <MudButton Color="Color.Error" Variant="Variant.Filled" OnClick="CancelTurn">Stop</MudButton>
+            }
+            else
+            {
+                <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SendAsync" Disabled="@(string.IsNullOrWhiteSpace(_prompt) || _profiles.Count == 0)">
+                    Send
+                </MudButton>
+            }
+        </MudPaper>
+    </div>
+
+    <!-- Right-Side Live Agent & Subagent Activity Panel -->
+    @if (_showActivityPanel)
+    {
+        <MudPaper Elevation="1" Style="width:340px; flex-shrink:0; border-left:1px solid #2e3446; display:flex; flex-direction:column; border-radius:0;">
+            <div class="pa-3 d-flex align-center justify-space-between" style="border-bottom:1px solid #2e3446;">
+                <MudText Typo="Typo.subtitle2" Style="font-weight:600;">Running Agents</MudText>
+                <MudChip T="string" Size="Size.Small" Color="@(_isRunning ? Color.Info : Color.Default)" Variant="Variant.Outlined">
+                    @(_isRunning ? "Active" : "Idle")
+                </MudChip>
+            </div>
+
+            <div class="pa-3" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
+                @if (_activity.RootAgents.Count == 0)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        No agents configured yet. Add agents in Settings → Agents to monitor them here.
+                    </MudText>
+                }
+                else
+                {
+                    @foreach (var agent in _activity.RootAgents)
+                    {
+                        <MudPaper Class="pa-3" Outlined="true" Style="background:#12141a;">
+                            <div class="d-flex align-center justify-space-between mb-1">
+                                <MudText Typo="Typo.subtitle2"><strong>@@@agent.Handle</strong></MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@StateColor(agent.State)" Variant="Variant.Filled">
+                                    @agent.State
+                                </MudChip>
+                            </div>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;">@agent.DisplayName · @agent.DriverLabel</MudText>
+                            <MudText Typo="Typo.body2" Class="mt-1" Style="font-family:monospace; font-size:12px;">@agent.CurrentProcess</MudText>
+
+                            @if (agent.RecentSteps.Count > 0)
+                            {
+                                <div class="mt-2" style="font-family:monospace; font-size:11px; color:#939bb0; display:flex; flex-direction:column; gap:2px;">
+                                    @foreach (var step in agent.RecentSteps.TakeLast(3))
+                                    {
+                                        <div>@step</div>
+                                    }
+                                </div>
+                            }
+
+                            @if (agent.Subagents.Count > 0)
+                            {
+                                <div class="mt-2 pl-3" style="border-left:2px solid #2dd4bf; display:flex; flex-direction:column; gap:6px;">
+                                    @foreach (var sub in agent.Subagents)
+                                    {
+                                        <div>
+                                            <div class="d-flex align-center justify-space-between">
+                                                <MudText Typo="Typo.caption" Style="color:#2dd4bf; font-weight:600;">↳ @@@sub.Handle</MudText>
+                                                <MudChip T="string" Size="Size.Small" Color="@StateColor(sub.State)" Variant="Variant.Outlined">
+                                                    @sub.State
+                                                </MudChip>
+                                            </div>
+                                            <MudText Typo="Typo.caption" Style="font-family:monospace; display:block;">@sub.CurrentProcess</MudText>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </MudPaper>
+                    }
+                }
+            </div>
+        </MudPaper>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<AgentProfile> _profiles = [];
+    private AgentSession? _session;
+    private readonly List<AgentEvent> _timeline = [];
+    private readonly AgentActivityTracker _activity = new();
+    private bool _showActivityPanel = true;
+    private string _prompt = "";
+    private bool _isRunning;
+    private CancellationTokenSource? _turnCts;
+    private ToolApprovalRequest? _pendingApproval;
+    private TaskCompletionSource<bool>? _approvalTcs;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _profiles = (await AgentStore.ListProfilesAsync()).Where(p => p.Enabled).ToList();
+        _activity.SeedProfiles(_profiles);
+        await NewSessionAsync();
+    }
+
+    private async Task NewSessionAsync()
+    {
+        var wsId = SessionState.ActiveWorkspace?.Id ?? "default";
+        _session = await AgentStore.CreateSessionAsync(wsId, $"Session {DateTime.Now:HH:mm}", _profiles.Select(p => p.Handle));
+        _timeline.Clear();
+        _activity.ResetForNewTurn();
+    }
+
+    private void InsertMention(string handle) => _prompt = $"@{handle} {_prompt}";
+
+    private async Task SendAsync()
+    {
+        if (_session is null || string.IsNullOrWhiteSpace(_prompt)) return;
+
+        var text = _prompt.Trim();
+        _prompt = "";
+        _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, "user", text));
+        _activity.ResetForNewTurn();
+        _isRunning = true;
+        _turnCts = new CancellationTokenSource();
+
+        try
+        {
+            var workspacePath = SessionState.ActiveWorkspace?.LocalPath ?? Environment.CurrentDirectory;
+            await foreach (var evt in Orchestrator.SendUserMessageAsync(_session.Id, workspacePath, text, approvalHandler: RequestApprovalAsync, cancellationToken: _turnCts.Token))
+            {
+                _activity.ApplyEvent(evt);
+                if (evt.Kind != AgentEventKind.Completed)
+                    _timeline.Add(evt);
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _timeline.Add(new AgentEvent(AgentEventKind.Error, "system", "Stopped by user.", IsError: true));
+        }
+        finally
+        {
+            _isRunning = false;
+            _turnCts?.Dispose();
+            _turnCts = null;
+        }
+    }
+
+    private async Task<bool> RequestApprovalAsync(ToolApprovalRequest request, CancellationToken ct)
+    {
+        _pendingApproval = request;
+        _activity.MarkWaitingApproval(request);
+        _approvalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await InvokeAsync(StateHasChanged);
+
+        using var reg = ct.Register(() => _approvalTcs.TrySetCanceled(ct));
+        try
+        {
+            return await _approvalTcs.Task;
+        }
+        finally
+        {
+            _pendingApproval = null;
+            _approvalTcs = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ResolveApproval(bool approved) => _approvalTcs?.TrySetResult(approved);
+
+    private void CancelTurn() => _turnCts?.Cancel();
+
+    private static Color StateColor(AgentRunState state) => state switch
+    {
+        AgentRunState.Working => Color.Info,
+        AgentRunState.WaitingApproval => Color.Warning,
+        AgentRunState.Completed => Color.Success,
+        AgentRunState.Error => Color.Error,
+        _ => Color.Default
+    };
+}

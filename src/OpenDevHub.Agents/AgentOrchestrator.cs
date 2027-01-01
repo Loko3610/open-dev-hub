@@ -50,19 +50,19 @@ public sealed partial class AgentOrchestrator
 
         try
         {
-            var queue = new Queue<(AgentProfile Agent, string Prompt)>();
-            queue.Enqueue((initialTarget, userPrompt));
+            var queue = new Queue<(AgentProfile Agent, string Prompt, string? ParentHandle)>();
+            queue.Enqueue((initialTarget, userPrompt, null));
             var hops = 0;
 
             while (queue.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (currentAgent, prompt) = queue.Dequeue();
+                var (currentAgent, prompt, parentHandle) = queue.Dequeue();
 
                 var driver = _drivers.FirstOrDefault(d => d.CanHandle(currentAgent.DriverKind));
                 if (driver is null)
                 {
-                    yield return new AgentEvent(AgentEventKind.Error, currentAgent.Handle, $"No driver registered for {currentAgent.DriverKind}.", IsError: true);
+                    yield return new AgentEvent(AgentEventKind.Error, currentAgent.Handle, $"No driver registered for {currentAgent.DriverKind}.", IsError: true, ParentAgentHandle: parentHandle);
                     continue;
                 }
 
@@ -70,8 +70,12 @@ public sealed partial class AgentOrchestrator
                 var turnCtx = new AgentTurnContext(session, currentAgent, workspacePath, prompt, history, profiles, approvalHandler);
 
                 var replyBuffer = new StringBuilder();
-                await foreach (var evt in driver.RunTurnAsync(turnCtx, cancellationToken))
+                await foreach (var rawEvt in driver.RunTurnAsync(turnCtx, cancellationToken))
                 {
+                    var evt = parentHandle is not null && rawEvt.ParentAgentHandle is null
+                        ? rawEvt with { ParentAgentHandle = parentHandle }
+                        : rawEvt;
+
                     yield return evt;
 
                     if (evt.Kind == AgentEventKind.TextDelta && evt.Text is not null)
@@ -85,7 +89,8 @@ public sealed partial class AgentOrchestrator
                                 AgentEventKind.Error,
                                 currentAgent.Handle,
                                 $"Stopped inter-agent handoff to @{evt.TargetAgentHandle}: reached max hops limit ({MaxInterAgentHops}).",
-                                IsError: true);
+                                IsError: true,
+                                ParentAgentHandle: parentHandle);
                             continue;
                         }
 
@@ -98,14 +103,15 @@ public sealed partial class AgentOrchestrator
                                 AgentEventKind.Error,
                                 currentAgent.Handle,
                                 $"Target agent '@{evt.TargetAgentHandle}' not found or disabled.",
-                                IsError: true);
+                                IsError: true,
+                                ParentAgentHandle: parentHandle);
                             continue;
                         }
 
                         hops++;
                         var handoffText = evt.Text ?? "";
                         await _store.AppendMessageAsync(sessionId, "agent", currentAgent.Handle, handoffText, targetProfile.Handle, cancellationToken);
-                        queue.Enqueue((targetProfile, $"Message from @{currentAgent.Handle}: {handoffText}"));
+                        queue.Enqueue((targetProfile, $"Message from @{currentAgent.Handle}: {handoffText}", currentAgent.Handle));
                     }
                 }
 

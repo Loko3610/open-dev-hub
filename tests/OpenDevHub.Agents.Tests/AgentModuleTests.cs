@@ -149,7 +149,7 @@ public sealed class AgentModuleTests : IDisposable
             events.Add(evt);
 
         Assert.Contains(events, e => e.AgentHandle == "coder" && e.Kind == AgentEventKind.AgentHandoff && e.TargetAgentHandle == "reviewer");
-        Assert.Contains(events, e => e.AgentHandle == "reviewer" && e.Kind == AgentEventKind.AgentHandoff && e.TargetAgentHandle == "coder");
+        Assert.Contains(events, e => e.AgentHandle == "reviewer" && e.ParentAgentHandle == "coder" && e.Kind == AgentEventKind.AgentHandoff && e.TargetAgentHandle == "coder");
         Assert.Contains(events, e => e.Kind == AgentEventKind.Error && e.Text!.Contains("max hops limit (2)"));
 
         var savedMessages = await store.GetMessagesAsync(session.Id);

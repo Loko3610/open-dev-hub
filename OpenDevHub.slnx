@@ -4,11 +4,13 @@
     <Project Path="src/OpenDevHub.Security/OpenDevHub.Security.csproj" />
     <Project Path="src/OpenDevHub.Git/OpenDevHub.Git.csproj" />
     <Project Path="src/OpenDevHub.Agents/OpenDevHub.Agents.csproj" />
+    <Project Path="src/OpenDevHub.Web/OpenDevHub.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenDevHub.Environments.Tests/OpenDevHub.Environments.Tests.csproj" />
     <Project Path="tests/OpenDevHub.Security.Tests/OpenDevHub.Security.Tests.csproj" />
     <Project Path="tests/OpenDevHub.Git.Tests/OpenDevHub.Git.Tests.csproj" />
     <Project Path="tests/OpenDevHub.Agents.Tests/OpenDevHub.Agents.Tests.csproj" />
+    <Project Path="tests/OpenDevHub.Web.Tests/OpenDevHub.Web.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,135 @@
+@page "/settings"
+@attribute [Authorize]
+@inject AgentStore AgentStore
+@inject OpenAiCompatibleAgentDriver OpenAiDriver
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="pa-4">
+    <MudText Typo="Typo.h5" Class="mb-3" Style="font-weight:700;">Settings</MudText>
+
+    <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
+        <MudTabPanel Text="Agents" Icon="@Icons.Material.Filled.SmartToy">
+            <MudPaper Class="pa-4 mb-4" Outlined="true">
+                <MudText Typo="Typo.subtitle1" Class="mb-3">Add Agent Profile</MudText>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_handle" Label="Handle (e.g. coder)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_name" Label="Display Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudSelect T="AgentDriverKind" @bind-Value="_driver" Label="Driver" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="AgentDriverKind.CliWrapper">CLI Wrapper</MudSelectItem>
+                            <MudSelectItem Value="AgentDriverKind.OpenAiCompatible">OpenAI / OpenRouter</MudSelectItem>
+                            <MudSelectItem Value="AgentDriverKind.Anthropic">Anthropic API</MudSelectItem>
+                            <MudSelectItem Value="AgentDriverKind.LocalOllama">Local Ollama</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+
+                    @if (_driver == AgentDriverKind.CliWrapper)
+                    {
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="string" @bind-Value="_cliPresetId" Label="CLI Preset" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @foreach (var preset in CliAgentPresets.All)
+                                {
+                                    <MudSelectItem Value="@preset.Id">@preset.Name (@preset.Command)</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                    }
+
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_modelOrCommand" Label="Model ID or CLI Command" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudSelect T="ToolApprovalPolicy" @bind-Value="_policy" Label="Approval Policy" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="ToolApprovalPolicy.AskOnWriteAndShell">Ask on Write &amp; Shell</MudSelectItem>
+                            <MudSelectItem Value="ToolApprovalPolicy.AutoApprove">Auto-Approve</MudSelectItem>
+                            <MudSelectItem Value="ToolApprovalPolicy.ReadOnly">Read-Only</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="_endpointUrl" Label="Endpoint URL (optional, e.g. http://127.0.0.1:11434/v1)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" Class="d-flex align-center gap-3">
+                        <MudCheckBox @bind-Value="_isCoordinator" Label="Coordinator Agent" />
+                        <MudSpacer />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveProfileAsync">Save Agent</MudButton>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            <MudGrid Spacing="2">
+                @foreach (var p in _profiles)
+                {
+                    <MudItem xs="12" md="6">
+                        <MudPaper Class="pa-3" Outlined="true">
+                            <div class="d-flex align-center justify-space-between mb-1">
+                                <MudText Typo="Typo.subtitle1"><strong>@@@p.Handle</strong> · @p.Name</MudText>
+                                <MudChip T="string" Size="Size.Small">@p.DriverKind</MudChip>
+                            </div>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">Model/Cmd: <code>@p.ModelOrCommand</code></MudText>
+                            <div class="d-flex gap-1 mt-2">
+                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@p.ApprovalPolicy</MudChip>
+                                @if (p.IsCoordinator)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Coordinator</MudChip>
+                                }
+                            </div>
+                        </MudPaper>
+                    </MudItem>
+                }
+            </MudGrid>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Credentials & Vault" Icon="@Icons.Material.Filled.VpnKey">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">GitHub/GitLab Device Flow, API Keys, and Master Password settings (Area 2).</MudText>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Environments" Icon="@Icons.Material.Filled.Build">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">On-demand toolchains (.NET, Node, Python, KasmVNC, Android, Ollama, Caddy) (Area 2).</MudText>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Workspaces" Icon="@Icons.Material.Filled.FolderCopy">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Clone repositories, discover local repos, and link companion repos (Area 2).</MudText>
+        </MudTabPanel>
+    </MudTabs>
+</MudContainer>
+
+@code {
+    private IReadOnlyList<AgentProfile> _profiles = [];
+    private string _handle = "";
+    private string _name = "";
+    private AgentDriverKind _driver = AgentDriverKind.CliWrapper;
+    private string _cliPresetId = "claude";
+    private string _modelOrCommand = "claude";
+    private string _endpointUrl = "";
+    private ToolApprovalPolicy _policy = ToolApprovalPolicy.AskOnWriteAndShell;
+    private bool _isCoordinator;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _profiles = await AgentStore.ListProfilesAsync();
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_handle)) return;
+
+        var profile = new AgentProfile(
+            Id: Guid.NewGuid().ToString("N"),
+            Handle: _handle.Trim().TrimStart('@').ToLowerInvariant(),
+            Name: string.IsNullOrWhiteSpace(_name) ? _handle.Trim() : _name.Trim(),
+            DriverKind: _driver,
+            ModelOrCommand: _modelOrCommand.Trim(),
+            EndpointUrl: string.IsNullOrWhiteSpace(_endpointUrl) ? null : _endpointUrl.Trim(),
+            CliPresetId: _driver == AgentDriverKind.CliWrapper ? _cliPresetId : null,
+            ApprovalPolicy: _policy,
+            IsCoordinator: _isCoordinator);
+
+        await AgentStore.SaveProfileAsync(profile);
+        _profiles = await AgentStore.ListProfilesAsync();
+        _handle = "";
+        _name = "";
+    }
+}

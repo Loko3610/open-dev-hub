@@ -10,13 +10,17 @@ Build the **ASP.NET Core + Blazor Interactive Server** PWA shell and carry over 
 
 ## Locked Decisions (Do Not Re-Ask)
 
-- **Framework**: ASP.NET Core + **Blazor Interactive Server** (all C#, SignalR-based, installable PWA).
-- **v1 Features to carry over**:
-  1. **AI Chat & Sessions** (reworked UI, powered by Chunk 4's Agent Manager)
-  2. **Web Terminal (PTY)**
-  3. **Code Editor & File Browser**
-  4. **Desktop (KasmVNC) & Android Emulator (`ws-scrcpy`) Reverse Proxy**
-- **Incremental UI rework**: Design and build **one UI area at a time** with user review/mockups before moving to the next area.
+- **Framework**: ASP.NET Core + **Blazor Interactive Server** + **MudBlazor** (dark-mode Material Design components, installable PWA).
+- **YARP Reverse Proxy**: Authenticated `/vnc/*` (KasmVNC `127.0.0.1:8444`) and `/android/*` (`ws-scrcpy` `127.0.0.1:8000`) only — no dynamic `/preview/<port>` proxy in v1.
+- **Code Editor (Area C)**: **Monaco Editor**.
+- **UI Rework Workflow**: Preview an **interactive HTML mockup** in chat for each UI area and get user sign-off before coding the Blazor pages.
+- **Navigation split**: Main dev tabs are strictly for active development (**AI Chat**, **Git & PRs**, **Terminal**, **Code Editor**, **Desktop / Android**); **Settings** (gear menu / `/settings`) houses **Agents**, **Credentials & Vault**, **Environments**, and **Workspaces**.
+- **Area Build Order**:
+  1. **Area 1 (First)**: App Shell + Login / Vault Unlock + AI Chat + Settings → Agent Manager
+  2. **Area 2**: Workspaces, Git Providers (Device Flow) & Environments/Toolchains
+  3. **Area 3**: Web Terminal (PTY)
+  4. **Area 4**: Code Editor (Monaco) & File Browser + Git Diff
+  5. **Area 5**: Desktop (KasmVNC) & Android Emulator (`ws-scrcpy`) Proxy Views
 
 ---
 
@@ -55,11 +59,7 @@ Use Microsoft's **YARP (`Yarp.ReverseProxy`)** right inside ASP.NET Core, gated 
 
 ## Open Questions (Ask User Before Implementing)
 
-1. **UI component library / styling**: Do you prefer a Blazor component kit like **MudBlazor**, **Radzen**, or **FluentUI Blazor**, or custom Tailwind/CSS for full visual control?
-2. **Order of UI rework**: Which UI area do you want to design and build **first** (e.g., **App Shell + AI Chat**, or **Workspaces/Credentials onboarding**, or **Web Terminal**)?
-3. **Code Editor engine**: Do you want to keep **Monaco Editor** (desktop-grade, heavier on mobile) or switch to **CodeMirror 6** (much lighter and friendlier on phone touchscreens)?
-4. **Dev-server preview proxy**: Would you like `/preview/<port>/*` included in YARP so you can preview web apps you're building in the VM over the single `:8080` port?
-5. **Visual style**: Dark-mode-first developer aesthetic (like `proxmox-dev-hub`), or light/dark theme toggle? Should we produce an HTML mockup preview before coding each UI area?
+*All Chunk 5 design questions are locked! Each UI area gets an interactive HTML mockup review before Blazor implementation.*
 
 ---
 

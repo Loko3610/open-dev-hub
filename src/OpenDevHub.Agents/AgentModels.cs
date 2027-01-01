@@ -67,7 +67,8 @@ public sealed record AgentEvent(
     string? ToolName = null,
     string? ToolInput = null,
     string? TargetAgentHandle = null,
-    bool IsError = false);
+    bool IsError = false,
+    string? ParentAgentHandle = null);
 
 public sealed record ToolApprovalRequest(
     string AgentHandle,

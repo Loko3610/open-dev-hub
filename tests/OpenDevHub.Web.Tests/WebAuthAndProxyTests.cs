@@ -1,0 +1,92 @@
+using System.Net;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using OpenDevHub.Security;
+using Xunit;
+
+namespace OpenDevHub.Web.Tests;
+
+public sealed class WebAuthAndProxyTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"odh-web-test-{Guid.NewGuid():N}");
+
+    public WebAuthAndProxyTests()
+    {
+        Directory.CreateDirectory(_tempDir);
+        Environment.SetEnvironmentVariable("OPENDEVHUB_DATA_DIR", _tempDir);
+        Environment.SetEnvironmentVariable("OPENDEVHUB_WORKSPACES_DIR", Path.Combine(_tempDir, "workspaces"));
+        Environment.SetEnvironmentVariable("OPENDEVHUB_INITIAL_PASSWORD", null);
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("OPENDEVHUB_DATA_DIR", null);
+        Environment.SetEnvironmentVariable("OPENDEVHUB_WORKSPACES_DIR", null);
+        try { Directory.Delete(_tempDir, recursive: true); } catch { /* best-effort */ }
+    }
+
+    [Theory]
+    [InlineData("/vnc/")]
+    [InlineData("/android/")]
+    public async Task YarpProxyRoutes_RequireAuthentication(string route)
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var resp = await client.GetAsync(route);
+
+        Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
+        Assert.StartsWith("/login", resp.Headers.Location?.AbsolutePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task LoginAndLockEndpoints_UnlockAndRelockVaultWithSessionCookie()
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+
+        var loginPage = await client.GetAsync("/login");
+        Assert.Equal(HttpStatusCode.OK, loginPage.StatusCode);
+
+        var vault = factory.Services.GetRequiredService<MasterVaultService>();
+        Assert.False(vault.IsUnlocked);
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["password"] = "IntegrationMaster!2027",
+            ["rememberMe"] = "true"
+        });
+        var signIn = await client.PostAsync("/auth/login", form);
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.Equal("/", signIn.Headers.Location?.OriginalString);
+        Assert.True(vault.IsUnlocked);
+
+        var lockResp = await client.PostAsync("/auth/lock", null);
+        Assert.Equal(HttpStatusCode.Redirect, lockResp.StatusCode);
+        Assert.False(vault.IsUnlocked);
+    }
+
+    [Fact]
+    public void AgentActivityTracker_GroupsSubagentsUnderParentAndTracksCurrentProcess()
+    {
+        var tracker = new OpenDevHub.Web.Services.AgentActivityTracker();
+        tracker.ApplyEvent(new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "coder", ToolName: "write_file", ToolInput: "App.cs"));
+        tracker.ApplyEvent(new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.AgentHandoff, "coder", Text: "Audit diff", TargetAgentHandle: "reviewer"));
+        tracker.ApplyEvent(new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "reviewer", ToolName: "run_shell", ToolInput: "dotnet test", ParentAgentHandle: "coder"));
+
+        var roots = tracker.RootAgents;
+        var coder = Assert.Single(roots);
+        Assert.Equal("coder", coder.Handle);
+        var sub = Assert.Single(coder.Subagents);
+        Assert.Equal("reviewer", sub.Handle);
+        Assert.Equal("Running run_shell", sub.CurrentProcess);
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
+}
