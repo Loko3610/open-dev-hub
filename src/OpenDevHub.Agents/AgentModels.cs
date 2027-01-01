@@ -100,7 +100,10 @@ public sealed record AgentEvent(
     string? ToolInput = null,
     string? TargetAgentHandle = null,
     bool IsError = false,
-    string? ParentAgentHandle = null);
+    string? ParentAgentHandle = null,
+    long? InputTokens = null,
+    long? OutputTokens = null,
+    decimal? EstimatedCostUsd = null);
 
 public sealed record ToolApprovalRequest(
     string AgentHandle,

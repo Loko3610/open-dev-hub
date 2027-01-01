@@ -212,15 +212,137 @@ public sealed class AgentModuleTests : IDisposable
         Assert.Equal(0.020m, anthropic.EstimatedCostUsd);
     }
 
+    [Fact]
+    public void CliWrapperAgentDriver_BuildArguments_PassesModelReasoningAndPlanMode()
+    {
+        var session = new AgentSession("s1", "ws1", "Test", ["agy"], null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var agyPreset = CliAgentPresets.Find("agy")!;
+
+        var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-high", CliPresetId: "agy");
+        var agyCtx = new AgentTurnContext(session, agyProfile, _tempDir, "Refactor auth", [], [agyProfile], InteractionMode: AgentInteractionMode.Plan, ReasoningEffort: "XHigh");
+        var agyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx, agyPreset);
+        Assert.Equal(["-p", "--model", "gemini-4-neon-high", "--effort", "xhigh", "--mode", "plan", "Refactor auth"], agyArgs);
+
+        // Default placeholder model with AskOnWriteAndShell passes --mode auto so headless agy doesn't auto-deny
+        var defaultProfile = agyProfile with { ModelOrCommand = ProviderModelCatalog.AgyDefaultModelLabel };
+        var defaultArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = defaultProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
+        Assert.Equal(["-p", "--mode", "auto", "Refactor auth"], defaultArgs);
+
+        // AutoApprove passes --dangerously-skip-permissions for agy
+        var fullAccessProfile = defaultProfile with { ApprovalPolicy = ToolApprovalPolicy.AutoApprove };
+        var fullArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = fullAccessProfile, InteractionMode = AgentInteractionMode.Chat, ReasoningEffort = "Off" }, agyPreset);
+        Assert.Equal(["-p", "--dangerously-skip-permissions", "Refactor auth"], fullArgs);
+
+        // Custom template expands {model}, {reasoning}, and {prompt}
+        var customProfile = agyProfile with { CliArgsTemplate = "--run {model} --lvl {reasoning} --msg {prompt}" };
+        var customArgs = CliWrapperAgentDriver.BuildArguments(agyCtx with { Agent = customProfile }, agyPreset);
+        Assert.Equal(["--run", "gemini-4-neon-high", "--lvl", "xhigh", "--msg", "Refactor auth"], customArgs);
+    }
+
+    [Fact]
+    public void ProviderModelCatalog_ParsesAgyModelsAndUsageJson_AndAppliesDiscoveredOverrides()
+    {
+        const string tabModels = "gemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n";
+        Assert.Equal(["gemini-4-neon-high", "claude-opus-5-5-medium"], ProviderModelCatalog.ParseAgyModelsOutput(tabModels));
+
+        const string jsonModels = """{"models":[{"id":"gemini-4-neon-medium"},{"id":"gemini-helium-low"}]}""";
+        Assert.Equal(["gemini-4-neon-medium", "gemini-helium-low"], ProviderModelCatalog.ParseAgyModelsOutput(jsonModels));
+
+        try
+        {
+            ProviderModelCatalog.SetDiscoveredModels("agy", ["gemini-4-neon-high", "claude-opus-5-5-medium"]);
+            var caps = ProviderModelCatalog.GetCapabilities(AgentDriverKind.CliWrapper, "agy");
+            Assert.Equal([ProviderModelCatalog.AgyDefaultModelLabel, "gemini-4-neon-high", "claude-opus-5-5-medium"], caps.Models);
+        }
+        finally
+        {
+            ProviderModelCatalog.ClearDiscoveredModels("agy");
+        }
+
+        const string usageJson = """
+            {
+              "command": {
+                "name": "usage",
+                "data": {
+                  "groups": [
+                    {
+                      "name": "Gemini Models",
+                      "buckets": [
+                        { "id": "gemini-weekly", "remaining_fraction": 0.58, "reset_time": "2027-01-02T21:51:24Z" },
+                        { "id": "gemini-5h", "remaining_fraction": 0.73, "reset_time": "2027-01-02T02:15:28Z" }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+            """;
+
+        var parsed = ProviderModelCatalog.ParseAgyUsageJson(usageJson);
+        Assert.NotNull(parsed);
+        Assert.Equal(42.0, parsed!.Value.PercentUsed);
+        Assert.Equal(DateTimeOffset.Parse("2027-01-02T21:51:24Z"), parsed.Value.ResetsAt);
+    }
+
+    [Fact]
+    public async Task AgentOrchestrator_RecordsUsageFromApiResponses_AndAppliesCliPresetModelOverride()
+    {
+        var dbPath = Path.Combine(_tempDir, "usage-auto.db");
+        var store = new AgentStore(dbPath);
+
+        var openAiProfile = new AgentProfile("o1", "gpt", "GPT", AgentDriverKind.OpenAiCompatible, "gpt-5");
+        var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, ProviderModelCatalog.AgyDefaultModelLabel, CliPresetId: "agy");
+        await store.SaveProfileAsync(openAiProfile);
+        await store.SaveProfileAsync(agyProfile);
+
+        var session = await store.CreateSessionAsync("ws1", "Usage Test", ["gpt", "agy"]);
+
+        const string openAiResp = """
+            {
+              "choices": [{ "message": { "role": "assistant", "content": "Done." } }],
+              "usage": { "prompt_tokens": 1000, "completion_tokens": 500 }
+            }
+            """;
+
+        using var http = new HttpClient(new QueueHttpHandler([openAiResp]));
+        var openAiDriver = new OpenAiCompatibleAgentDriver(http, new WorkspaceToolExecutor());
+
+        string? observedCliModel = null;
+        var cliSpy = new DelegateDriver(ctx =>
+        {
+            observedCliModel = ctx.Agent.ModelOrCommand;
+            return [new AgentEvent(AgentEventKind.Completed, ctx.Agent.Handle)];
+        }, AgentDriverKind.CliWrapper);
+
+        var orchestrator = new AgentOrchestrator(store, [openAiDriver, cliSpy]);
+
+        await foreach (var _ in orchestrator.SendUserMessageAsync(session.Id, _tempDir, "hi", explicitAgentHandle: "gpt")) { }
+        await foreach (var _ in orchestrator.SendUserMessageAsync(session.Id, _tempDir, "hi", explicitAgentHandle: "agy", modelOverride: "gemini-4-neon-high")) { }
+
+        Assert.Equal("gemini-4-neon-high", observedCliModel);
+
+        var summaries = await store.GetProviderUsageSummariesAsync();
+        var openai = summaries.Single(s => s.ProviderKey == "openai");
+        Assert.Equal(1000, openai.InputTokens);
+        Assert.Equal(500, openai.OutputTokens);
+        Assert.Equal(1, openai.RequestCount);
+        Assert.True(openai.EstimatedCostUsd > 0m);
+
+        var agy = summaries.Single(s => s.ProviderKey == "agy");
+        Assert.Equal(1, agy.RequestCount);
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
     }
 
-    private sealed class DelegateDriver(Func<AgentTurnContext, IEnumerable<AgentEvent>> factory) : IAgentDriver
+    private sealed class DelegateDriver(
+        Func<AgentTurnContext, IEnumerable<AgentEvent>> factory,
+        AgentDriverKind? handledKind = null) : IAgentDriver
     {
-        public bool CanHandle(AgentDriverKind kind) => true;
+        public bool CanHandle(AgentDriverKind kind) => handledKind is null || handledKind == kind;
 
         public async IAsyncEnumerable<AgentEvent> RunTurnAsync(
             AgentTurnContext context,

@@ -88,6 +88,7 @@ public sealed partial class AgentOrchestrator
                     effectiveReasoning);
 
                 var replyBuffer = new StringBuilder();
+                var recordedUsage = false;
                 await foreach (var rawEvt in driver.RunTurnAsync(turnCtx, cancellationToken))
                 {
                     var evt = parentHandle is not null && rawEvt.ParentAgentHandle is null
@@ -98,6 +99,16 @@ public sealed partial class AgentOrchestrator
 
                     if (evt.Kind == AgentEventKind.TextDelta && evt.Text is not null)
                         replyBuffer.Append(evt.Text);
+
+                    if (evt.Kind == AgentEventKind.Completed && !recordedUsage)
+                    {
+                        recordedUsage = true;
+                        var providerKey = ProviderModelCatalog.ResolveProviderKey(effectiveAgent.DriverKind, effectiveAgent.CliPresetId);
+                        var inTok = evt.InputTokens ?? 0;
+                        var outTok = evt.OutputTokens ?? 0;
+                        var cost = evt.EstimatedCostUsd ?? ProviderModelCatalog.EstimateCostUsd(providerKey, effectiveAgent.ModelOrCommand, inTok, outTok);
+                        await _store.RecordUsageAsync(providerKey, effectiveAgent.ModelOrCommand, inTok, outTok, cost, cancellationToken);
+                    }
 
                     if (evt.Kind == AgentEventKind.AgentHandoff && !string.IsNullOrWhiteSpace(evt.TargetAgentHandle))
                     {
@@ -182,7 +193,10 @@ public sealed partial class AgentOrchestrator
             ? ToolApprovalPolicy.ReadOnly
             : permissionOverride ?? profile.ApprovalPolicy;
 
-        var model = !string.IsNullOrWhiteSpace(modelOverride) && profile.DriverKind != AgentDriverKind.CliWrapper
+        var canOverrideModel = profile.DriverKind != AgentDriverKind.CliWrapper
+            || (!string.IsNullOrWhiteSpace(profile.CliPresetId) && !profile.CliPresetId.Equals("custom", StringComparison.OrdinalIgnoreCase));
+
+        var model = !string.IsNullOrWhiteSpace(modelOverride) && canOverrideModel
             ? modelOverride.Trim()
             : profile.ModelOrCommand;
 

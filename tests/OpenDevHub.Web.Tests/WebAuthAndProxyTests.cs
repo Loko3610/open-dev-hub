@@ -118,6 +118,38 @@ public sealed class WebAuthAndProxyTests : IDisposable
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => svc.ReadTextAsync(ws, "../outside.txt"));
     }
 
+    [Fact]
+    public void ChatMessageFormatter_RendersSafeMarkdownAndParsesChoicesAndHtmlMockups()
+    {
+        const string sample = """
+            **Bold** and `code` and <script>alert(1)</script>
+
+            ```choices
+            {"questions":[{"question":"Layout?","multi":false,"options":["Compact","Expanded"]}]}
+            ```
+
+            ```html
+            <!doctype html><html><body>Hi</body></html>
+            ```
+            """;
+
+        var segs = OpenDevHub.Web.Services.ChatMessageFormatter.ParseSegments(sample);
+        Assert.Equal(3, segs.Count);
+
+        Assert.Equal(OpenDevHub.Web.Services.ChatSegmentKind.Markdown, segs[0].Kind);
+        Assert.Contains("<strong>Bold</strong>", segs[0].Content);
+        Assert.Contains("<code class=\"odh-md-code\">code</code>", segs[0].Content);
+        Assert.DoesNotContain("<script>", segs[0].Content);
+
+        Assert.Equal(OpenDevHub.Web.Services.ChatSegmentKind.Choices, segs[1].Kind);
+        var q = Assert.Single(segs[1].Questions!);
+        Assert.Equal("Layout?", q.Question);
+        Assert.Equal(["Compact", "Expanded"], q.Options);
+
+        Assert.Equal(OpenDevHub.Web.Services.ChatSegmentKind.HtmlMockup, segs[2].Kind);
+        Assert.Contains("<!doctype html>", segs[2].Content);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
 }

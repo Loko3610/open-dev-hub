@@ -40,6 +40,9 @@ public sealed class AnthropicAgentDriver(
             messages.Add(new { role = m.SenderRole == "user" ? "user" : "assistant", content = m.Content });
         messages.Add(new { role = "user", content = context.Prompt });
 
+        long totalInputTokens = 0;
+        long totalOutputTokens = 0;
+
         for (var step = 0; step < MaxToolIterations; step++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
@@ -63,6 +66,15 @@ public sealed class AnthropicAgentDriver(
 
             await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+            if (doc.RootElement.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+            {
+                if (usageEl.TryGetProperty("input_tokens", out var inTok) && inTok.TryGetInt64(out var i))
+                    totalInputTokens += i;
+                if (usageEl.TryGetProperty("output_tokens", out var outTok) && outTok.TryGetInt64(out var o))
+                    totalOutputTokens += o;
+            }
+
             var contentBlocks = doc.RootElement.GetProperty("content");
 
             var toolResults = new List<object>();
@@ -98,7 +110,13 @@ public sealed class AnthropicAgentDriver(
 
             if (toolResults.Count == 0)
             {
-                yield return new AgentEvent(AgentEventKind.Completed, context.Agent.Handle);
+                var cost = ProviderModelCatalog.EstimateCostUsd("anthropic", context.Agent.ModelOrCommand, totalInputTokens, totalOutputTokens);
+                yield return new AgentEvent(
+                    AgentEventKind.Completed,
+                    context.Agent.Handle,
+                    InputTokens: totalInputTokens,
+                    OutputTokens: totalOutputTokens,
+                    EstimatedCostUsd: cost);
                 yield break;
             }
 

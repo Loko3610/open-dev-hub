@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @using System.Reflection
 @inject AgentStore AgentStore
+@inject OpenAiCompatibleAgentDriver OpenAiDriver
 @inject MasterVaultService Vault
 @inject OAuthDeviceFlowClient DeviceFlow
 @inject EnvironmentManager EnvManager
@@ -295,6 +296,13 @@
                                 <button class="odh-send-pill" @onclick="PollDeviceFlowAsync">Complete Authorization</button>
                             </div>
                         }
+
+                        <div style="border-top:1px solid #202d3f; padding-top:10px; margin-top:4px; display:flex; flex-direction:column; gap:8px;">
+                            <div style="font-size:13px; font-weight:600; color:#eef3f8;">Or Paste a Personal Access Token</div>
+                            <div style="font-size:12px; color:#8a9bb0;">Quickest way to clone private repos &amp; push/pull without creating an OAuth App.</div>
+                            <MudTextField @bind-Value="_gitPat" Label="@($"{_dfProvider} Personal Access Token (repo scope)")" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <div><button class="odh-send-pill" @onclick="SaveGitPatAsync">Save @_dfProvider Token</button></div>
+                        </div>
                     </div>
 
                     <div class="odh-agent-card" style="padding:16px; gap:10px;">
@@ -448,7 +456,7 @@
     // Credentials
     private IReadOnlyList<SecretMetadata> _secrets = [];
     private DeviceFlowProvider _dfProvider = DeviceFlowProvider.GitHub;
-    private string _dfClientId = "", _dfBaseUrl = "https://gitlab.com";
+    private string _dfClientId = "", _dfBaseUrl = "https://gitlab.com", _gitPat = "";
     private DeviceFlowStartResult? _activeDeviceFlow;
     private string _secretProvider = "anthropic", _secretLabel = "", _secretValue = "";
 
@@ -475,6 +483,27 @@
 
         _aiCliStatuses = await EnvManager.GetStatusesByCategoryAsync(ModuleCategory.AiTool, checkForUpdates: false);
         _envStatuses = await EnvManager.GetAllStatusesAsync(checkForUpdates: false);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var agyModels = await CliWrapperAgentDriver.DiscoverAgyModelsAsync();
+                if (agyModels.Count > 0)
+                    ProviderModelCatalog.SetDiscoveredModels("agy", agyModels);
+
+                try
+                {
+                    var ollamaModels = await OpenAiDriver.DiscoverLocalModelsAsync();
+                    if (ollamaModels.Count > 0)
+                        ProviderModelCatalog.SetDiscoveredModels("ollama", ollamaModels);
+                }
+                catch { /* Ollama may not be installed/running */ }
+
+                await InvokeAsync(StateHasChanged);
+            }
+            catch { /* best-effort live model discovery */ }
+        });
     }
 
     private async Task CheckHubUpdateAsync()
@@ -560,6 +589,16 @@
             }
         }
         catch (Exception ex) { Notify(ex.Message, error: true); }
+    }
+
+    private async Task SaveGitPatAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_gitPat)) return;
+        var key = _dfProvider == DeviceFlowProvider.GitLab ? "gitlab" : "github";
+        await Vault.SetSecretAsync(SecretCategory.GitProvider, key, $"{_dfProvider} PAT", _gitPat.Trim());
+        _secrets = await Vault.ListMetadataAsync();
+        _gitPat = "";
+        Notify($"Saved {_dfProvider} token to Vault.");
     }
 
     private async Task SaveApiKeyAsync()
@@ -652,13 +691,25 @@
         if (string.IsNullOrWhiteSpace(_cloneOwner) || string.IsNullOrWhiteSpace(_cloneRepo) || string.IsNullOrWhiteSpace(_cloneUrl)) return;
         try
         {
-            var dest = Workspaces.ResolveRepoPath(_cloneOwner.Trim(), _cloneRepo.Trim());
-            var res = await GitOps.CloneAsync(_cloneUrl.Trim(), dest);
-            if (!res.Succeeded) { Notify(res.StdErr, error: true); return; }
-            var provider = _cloneUrl.Contains("github", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitHub
-                : _cloneUrl.Contains("gitlab", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitLab
+            var url = _cloneUrl.Trim();
+            var provider = url.Contains("github", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitHub
+                : url.Contains("gitlab", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitLab
                 : GitProviderKind.Generic;
-            var ws = await Workspaces.RegisterAsync(_cloneOwner.Trim(), _cloneRepo.Trim(), dest, provider, _cloneUrl.Trim());
+
+            string? token = null;
+            if (Vault.IsUnlocked && provider != GitProviderKind.Generic)
+            {
+                var key = provider == GitProviderKind.GitLab ? "gitlab" : "github";
+                var gitSecrets = await Vault.ListMetadataAsync(SecretCategory.GitProvider);
+                var match = gitSecrets.FirstOrDefault(s => s.ProviderKey.Equals(key, StringComparison.OrdinalIgnoreCase));
+                if (match is not null)
+                    token = await Vault.GetSecretAsync(match.Id);
+            }
+
+            var dest = Workspaces.ResolveRepoPath(_cloneOwner.Trim(), _cloneRepo.Trim());
+            var res = await GitOps.CloneAsync(url, dest, accessToken: token);
+            if (!res.Succeeded) { Notify(res.StdErr, error: true); return; }
+            var ws = await Workspaces.RegisterAsync(_cloneOwner.Trim(), _cloneRepo.Trim(), dest, provider, url);
             _workspaces = await Workspaces.ListAsync();
             SessionState.SetActiveWorkspace(ws);
             Notify($"Cloned {ws.Owner}/{ws.Name}.");

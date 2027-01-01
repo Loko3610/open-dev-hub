@@ -4,7 +4,9 @@
 @inject AgentOrchestrator Orchestrator
 @inject WorkspaceRegistry Workspaces
 @inject ProviderUsageCache UsageCache
+@inject OpenAiCompatibleAgentDriver OpenAiDriver
 @inject HubSessionState SessionState
+@inject IJSRuntime JS
 
 <div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
     <!-- Left Sidebar: + New Conversation, Grouped Sessions, Instant Usage, Bottom Settings -->
@@ -151,11 +153,82 @@
                                 @item.Text
                             </div>
                         }
+                        else if (item.Kind == AgentEventKind.ThinkingDelta)
+                        {
+                            <div style="align-self:flex-start; color:#8a9bb0; font-size:12.5px; line-height:1.5; max-width:100%; border-left:2px solid #202d3f; padding-left:10px; white-space:pre-wrap;">
+                                <div style="font-size:11px; color:#5c6e84; margin-bottom:2px;">@@@item.AgentHandle · status</div>
+                                @item.Text
+                            </div>
+                        }
+                        else if (item.Kind == AgentEventKind.Error)
+                        {
+                            <div style="align-self:flex-start; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:9px 12px; font-size:13px; line-height:1.5; max-width:100%; white-space:pre-wrap;">
+                                <div style="font-size:11px; color:#f87171; margin-bottom:3px;">@@@item.AgentHandle · error</div>
+                                @item.Text
+                            </div>
+                        }
                         else
                         {
-                            <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; white-space:pre-wrap;">
+                            var msgIdx = _timeline.IndexOf(item);
+                            <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; width:100%;">
                                 <div style="font-size:11.5px; color:#8b8b96; margin-bottom:4px;">✦ @@@item.AgentHandle</div>
-                                @item.Text
+                                @foreach (var seg in ChatMessageFormatter.ParseSegments(item.Text))
+                                {
+                                    @if (seg.Kind == ChatSegmentKind.Markdown)
+                                    {
+                                        <div>@((MarkupString)seg.Content)</div>
+                                    }
+                                    else if (seg.Kind == ChatSegmentKind.Choices && seg.Questions is { Count: > 0 } qs)
+                                    {
+                                        var cardKey = $"{msgIdx}:{seg.Content.GetHashCode()}";
+                                        var answered = _answeredChoices.Contains(cardKey);
+                                        <div class="odh-choices-card" style="@(answered ? "opacity:0.6;" : "")">
+                                            @for (var qi = 0; qi < qs.Count; qi++)
+                                            {
+                                                var q = qs[qi];
+                                                var qKey = $"{cardKey}:{qi}";
+                                                <div>
+                                                    <div style="font-size:13px; font-weight:600; color:#eef3f8; margin-bottom:6px;">
+                                                        @q.Question
+                                                        @if (q.Multi)
+                                                        {
+                                                            <span style="font-size:11px; color:#8a9bb0; font-weight:400; margin-left:6px;">(select all that apply)</span>
+                                                        }
+                                                    </div>
+                                                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                                        @foreach (var opt in q.Options)
+                                                        {
+                                                            var isSelected = IsChoiceSelected(qKey, opt);
+                                                            <button type="button" class="odh-choice-btn @(isSelected ? "selected" : "")"
+                                                                    disabled="@(answered || _isRunning)"
+                                                                    @onclick="@(() => ToggleChoice(qKey, opt, q.Multi))">
+                                                                @opt
+                                                            </button>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                            @if (!answered)
+                                            {
+                                                <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                                    <input type="text" placeholder="Optional note or custom answer…"
+                                                           value="@GetChoiceWriteIn(cardKey)"
+                                                           @oninput="@(e => _choiceWriteIns[cardKey] = e.Value?.ToString() ?? "")"
+                                                           style="flex:1; background:#0a0f16; border:1px solid #202d3f; border-radius:7px; padding:6px 9px; color:#eef3f8; font-size:12.5px; outline:none;" />
+                                                    <button type="button" class="odh-send-pill" disabled="@_isRunning"
+                                                            @onclick="@(() => SubmitChoicesAsync(cardKey, qs))">Send Answer</button>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                    else if (seg.Kind == ChatSegmentKind.HtmlMockup)
+                                    {
+                                        <div style="border:1px solid #202d3f; border-radius:10px; overflow:hidden; margin:8px 0; background:#0a0f16;">
+                                            <div style="padding:6px 10px; font-size:11px; color:#8a9bb0; border-bottom:1px solid #202d3f;">HTML Preview</div>
+                                            <iframe sandbox="allow-scripts" srcdoc="@seg.Content" style="width:100%; height:420px; border:none; background:#fff;"></iframe>
+                                        </div>
+                                    }
+                                }
                             </div>
                         }
                     }
@@ -213,8 +286,11 @@
 
                 <!-- Inner Prompt Box -->
                 <div class="odh-composer-inner">
-                    <textarea class="odh-prompt-textarea" rows="1" @bind="_prompt" @bind:event="oninput"
-                              placeholder="Ask anything, @@ to mention, / for actions" disabled="@_isRunning"></textarea>
+                    <textarea id="odh-chat-prompt"
+                              data-enter-sends="@(_enterSends ? "true" : "false")"
+                              class="odh-prompt-textarea" rows="1" @bind="_prompt" @bind:event="oninput"
+                              placeholder="@(_enterSends ? "Ask anything (Enter to send, Shift+Enter for new line)" : "Ask anything, @@ to mention, / for actions")"
+                              disabled="@_isRunning"></textarea>
 
                     <div class="odh-composer-footer">
                         <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Size="Size.Small" Style="font-size:14px; color:#10b981;" />
@@ -227,6 +303,10 @@
                         </select>
 
                         <select class="odh-inline-select" @bind="_selectedModel" title="Model">
+                            @if (!string.IsNullOrWhiteSpace(_selectedModel) && !CurrentCapabilities.Models.Contains(_selectedModel, StringComparer.OrdinalIgnoreCase))
+                            {
+                                <option value="@_selectedModel">@_selectedModel</option>
+                            }
                             @foreach (var m in CurrentCapabilities.Models)
                             {
                                 <option value="@m">@m</option>
@@ -251,13 +331,18 @@
                             <option value="ro">Read-Only</option>
                         </select>
 
+                        <label class="odh-enter-toggle" title="When checked, pressing Enter sends the message (Shift+Enter adds a new line)">
+                            <input type="checkbox" @bind="_enterSends" />
+                            <span>Enter sends</span>
+                        </label>
+
                         @if (_isRunning)
                         {
                             <button class="odh-send-pill stop" title="Stop" @onclick="CancelTurn">Stop</button>
                         }
                         else
                         {
-                            <button class="odh-send-pill" title="Send" @onclick="SendAsync"
+                            <button id="odh-chat-send" class="odh-send-pill" title="Send" @onclick="SendAsync"
                                     disabled="@(string.IsNullOrWhiteSpace(_prompt) || _profiles.Count == 0)">Send ↑</button>
                         }
                     </div>
@@ -336,7 +421,11 @@
     private AgentInteractionMode _interactionMode = AgentInteractionMode.Chat;
     private ToolApprovalPolicy? _permissionOverride;
     private string _prompt = "";
+    private bool _enterSends = true;
     private bool _isRunning;
+    private readonly Dictionary<string, HashSet<string>> _choiceSelections = new();
+    private readonly Dictionary<string, string> _choiceWriteIns = new();
+    private readonly HashSet<string> _answeredChoices = new();
     private CancellationTokenSource? _turnCts;
     private ToolApprovalRequest? _pendingApproval;
     private TaskCompletionSource<bool>? _approvalTcs;
@@ -369,8 +458,21 @@
 
         _ = Task.Run(async () =>
         {
-            await UsageCache.RefreshAsync();
-            await InvokeAsync(StateHasChanged);
+            try
+            {
+                var agyTask = CliWrapperAgentDriver.DiscoverAgyModelsAsync();
+                var ollamaTask = DiscoverOllamaSafeAsync();
+                var usageTask = UsageCache.RefreshAsync();
+                await Task.WhenAll(agyTask, ollamaTask, usageTask);
+
+                if (agyTask.Result.Count > 0)
+                    ProviderModelCatalog.SetDiscoveredModels("agy", agyTask.Result);
+                if (ollamaTask.Result.Count > 0)
+                    ProviderModelCatalog.SetDiscoveredModels("ollama", ollamaTask.Result);
+
+                await InvokeAsync(StateHasChanged);
+            }
+            catch { /* best-effort background refresh */ }
         });
 
         if (_allSessions.Count > 0)
@@ -382,6 +484,15 @@
         else
         {
             await CreateAndOpenSessionAsync(SessionState.ActiveWorkspace?.Id ?? GeneralWorkspaceId, SessionState.ActiveWorkspace);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try { await JS.InvokeVoidAsync("openDevHubChat.initComposer", "odh-chat-prompt", "odh-chat-send"); }
+            catch { /* JS not ready during prerender */ }
         }
     }
 
@@ -412,10 +523,21 @@
     private void SyncProviderDefaults()
     {
         var caps = CurrentCapabilities;
-        _selectedModel = CurrentTargetProfile is { DriverKind: not AgentDriverKind.CliWrapper } p && !string.IsNullOrWhiteSpace(p.ModelOrCommand)
-            ? p.ModelOrCommand
+        var hasSavedModel = CurrentTargetProfile is { } p
+            && !string.IsNullOrWhiteSpace(p.ModelOrCommand)
+            && (p.DriverKind != AgentDriverKind.CliWrapper
+                || (!string.IsNullOrWhiteSpace(p.CliPresetId) && !p.CliPresetId.Equals("custom", StringComparison.OrdinalIgnoreCase)));
+
+        _selectedModel = hasSavedModel
+            ? CurrentTargetProfile!.ModelOrCommand
             : caps.DefaultModel;
         _selectedReasoning = CurrentTargetProfile?.DefaultReasoning ?? caps.DefaultReasoning;
+    }
+
+    private async Task<IReadOnlyList<string>> DiscoverOllamaSafeAsync()
+    {
+        try { return await OpenAiDriver.DiscoverLocalModelsAsync(); }
+        catch { return []; }
     }
 
     private void ApplyStarter(string prompt, AgentInteractionMode mode = AgentInteractionMode.Chat)
@@ -453,6 +575,7 @@
 
         var text = _prompt.Trim();
         _prompt = "";
+        try { await JS.InvokeVoidAsync("openDevHubChat.resetHeight", "odh-chat-prompt"); } catch { }
         _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, "user", text));
         _activity.ResetForNewTurn();
         _isRunning = true;
@@ -476,7 +599,7 @@
             {
                 _activity.ApplyEvent(evt);
                 if (evt.Kind != AgentEventKind.Completed)
-                    _timeline.Add(evt);
+                    AppendToTimeline(evt);
                 StateHasChanged();
             }
             await UsageCache.RefreshAsync();
@@ -519,6 +642,60 @@
 
     private void ResolveApproval(bool approved) => _approvalTcs?.TrySetResult(approved);
     private void CancelTurn() => _turnCts?.Cancel();
+
+    private void AppendToTimeline(AgentEvent evt)
+    {
+        if ((evt.Kind is AgentEventKind.TextDelta or AgentEventKind.ThinkingDelta) &&
+            _timeline.Count > 0 &&
+            _timeline[^1].Kind == evt.Kind &&
+            _timeline[^1].AgentHandle.Equals(evt.AgentHandle, StringComparison.OrdinalIgnoreCase))
+        {
+            _timeline[^1] = _timeline[^1] with { Text = (_timeline[^1].Text ?? "") + (evt.Text ?? "") };
+            return;
+        }
+        _timeline.Add(evt);
+    }
+
+    private bool IsChoiceSelected(string qKey, string option) =>
+        _choiceSelections.TryGetValue(qKey, out var set) && set.Contains(option);
+
+    private void ToggleChoice(string qKey, string option, bool multi)
+    {
+        if (!_choiceSelections.TryGetValue(qKey, out var set))
+            _choiceSelections[qKey] = set = new HashSet<string>(StringComparer.Ordinal);
+
+        if (multi)
+        {
+            if (!set.Add(option)) set.Remove(option);
+        }
+        else
+        {
+            set.Clear();
+            set.Add(option);
+        }
+    }
+
+    private string GetChoiceWriteIn(string cardKey) =>
+        _choiceWriteIns.TryGetValue(cardKey, out var v) ? v : "";
+
+    private async Task SubmitChoicesAsync(string cardKey, IReadOnlyList<ChoiceQuestion> questions)
+    {
+        var lines = new List<string>();
+        for (var i = 0; i < questions.Count; i++)
+        {
+            var qKey = $"{cardKey}:{i}";
+            if (_choiceSelections.TryGetValue(qKey, out var set) && set.Count > 0)
+                lines.Add($"{questions[i].Question}: {string.Join(", ", set)}");
+        }
+        if (_choiceWriteIns.TryGetValue(cardKey, out var extra) && !string.IsNullOrWhiteSpace(extra))
+            lines.Add(extra.Trim());
+
+        if (lines.Count == 0) return;
+
+        _answeredChoices.Add(cardKey);
+        _prompt = string.Join("\n", lines);
+        await SendAsync();
+    }
 
     private static string FormatAge(DateTimeOffset dt)
     {

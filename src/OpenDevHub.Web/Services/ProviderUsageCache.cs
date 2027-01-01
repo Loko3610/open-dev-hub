@@ -13,6 +13,7 @@ public sealed class ProviderUsageCache(AgentStore store)
         new(StringComparer.OrdinalIgnoreCase);
 
     private volatile IReadOnlyList<ProviderUsageSummary> _snapshot = [];
+    private DateTimeOffset _lastLiveProbeUtc = DateTimeOffset.MinValue;
 
     public IReadOnlyList<ProviderUsageSummary> Current => _snapshot;
 
@@ -22,8 +23,16 @@ public sealed class ProviderUsageCache(AgentStore store)
         _quotaSnapshots[providerKey.Trim().ToLowerInvariant()] = (clamped, resetsAt);
     }
 
-    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    public async Task RefreshAsync(bool probeLiveQuotas = true, CancellationToken cancellationToken = default)
     {
+        if (probeLiveQuotas && DateTimeOffset.UtcNow - _lastLiveProbeUtc > TimeSpan.FromSeconds(15))
+        {
+            _lastLiveProbeUtc = DateTimeOffset.UtcNow;
+            var agyQuota = await CliWrapperAgentDriver.FetchAgyUsageQuotaAsync(cancellationToken);
+            if (agyQuota is { } q)
+                SetSubscriptionQuota("agy", q.PercentUsed, q.ResetsAt);
+        }
+
         var ledger = await store.GetProviderUsageSummariesAsync(cancellationToken: cancellationToken);
         var merged = new Dictionary<string, ProviderUsageSummary>(StringComparer.OrdinalIgnoreCase);
 

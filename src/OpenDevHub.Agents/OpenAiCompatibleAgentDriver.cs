@@ -30,6 +30,8 @@ public sealed class OpenAiCompatibleAgentDriver(
             apiKey = await secretStore.GetSecretAsync(context.Agent.CredentialSecretId, cancellationToken);
 
         var messages = BuildInitialMessages(context);
+        long totalInputTokens = 0;
+        long totalOutputTokens = 0;
 
         for (var step = 0; step < MaxToolIterations; step++)
         {
@@ -54,6 +56,15 @@ public sealed class OpenAiCompatibleAgentDriver(
 
             await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+            if (doc.RootElement.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+            {
+                if (usageEl.TryGetProperty("prompt_tokens", out var pTok) && pTok.TryGetInt64(out var p))
+                    totalInputTokens += p;
+                if (usageEl.TryGetProperty("completion_tokens", out var cTok) && cTok.TryGetInt64(out var c))
+                    totalOutputTokens += c;
+            }
+
             var msgEl = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
 
             var textContent = msgEl.TryGetProperty("content", out var cEl) && cEl.ValueKind == JsonValueKind.String
@@ -67,7 +78,14 @@ public sealed class OpenAiCompatibleAgentDriver(
                 toolCalls.ValueKind != JsonValueKind.Array ||
                 toolCalls.GetArrayLength() == 0)
             {
-                yield return new AgentEvent(AgentEventKind.Completed, context.Agent.Handle);
+                var providerKey = ProviderModelCatalog.ResolveProviderKey(context.Agent.DriverKind, context.Agent.CliPresetId);
+                var cost = ProviderModelCatalog.EstimateCostUsd(providerKey, context.Agent.ModelOrCommand, totalInputTokens, totalOutputTokens);
+                yield return new AgentEvent(
+                    AgentEventKind.Completed,
+                    context.Agent.Handle,
+                    InputTokens: totalInputTokens,
+                    OutputTokens: totalOutputTokens,
+                    EstimatedCostUsd: cost);
                 yield break;
             }
 
