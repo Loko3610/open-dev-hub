@@ -25,6 +25,16 @@ public sealed class WorkspaceToolExecutor
         ToolSchema("delegate_to_agent", "Hand off a message or subtask to another configured agent by handle (without @).", new { target_handle = Prop("Target agent handle, e.g. reviewer"), message = Prop("Task or question for the target agent") }, ["target_handle", "message"])
     ];
 
+    public static readonly object[] AnthropicToolSchemas =
+    [
+        AnthropicToolSchema("read_file", "Read a UTF-8 text file relative to the workspace root.", new { path = Prop("Relative file path") }, ["path"]),
+        AnthropicToolSchema("write_file", "Create or overwrite a UTF-8 text file relative to the workspace root.", new { path = Prop("Relative file path"), content = Prop("Full file content") }, ["path", "content"]),
+        AnthropicToolSchema("list_files", "List files in a directory relative to the workspace root.", new { path = Prop("Relative directory path (empty for root)") }, []),
+        AnthropicToolSchema("search_files", "Search for a text substring across workspace files.", new { query = Prop("Case-insensitive text to find") }, ["query"]),
+        AnthropicToolSchema("run_shell", "Run a bash command inside the workspace directory.", new { command = Prop("Shell command to execute") }, ["command"]),
+        AnthropicToolSchema("delegate_to_agent", "Hand off a message or subtask to another configured agent by handle (without @).", new { target_handle = Prop("Target agent handle, e.g. reviewer"), message = Prop("Task or question for the target agent") }, ["target_handle", "message"])
+    ];
+
     public async Task<ToolExecutionResult> ExecuteAsync(
         string workspacePath,
         AgentProfile agent,
@@ -224,5 +234,12 @@ public sealed class WorkspaceToolExecutor
             description,
             parameters = new { type = "object", properties, required }
         }
+    };
+
+    private static object AnthropicToolSchema(string name, string description, object properties, string[] required) => new
+    {
+        name,
+        description,
+        input_schema = new { type = "object", properties, required }
     };
 }

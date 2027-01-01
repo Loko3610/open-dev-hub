@@ -363,6 +363,28 @@ public sealed class AgentModuleTests : IDisposable
         Assert.Equal(["--output-format", "text", "--effort", "high", "-p", "Hello"], claudeArgs);
     }
 
+    [Fact]
+    public void CliWrapperAgentDriver_InjectsPeerRosterAndParsesHandoffLines()
+    {
+        var agy = new AgentProfile("a1", "agy", "Antigravity", AgentDriverKind.CliWrapper, "gemini-4-neon-medium", CliPresetId: "agy", IsCoordinator: true);
+        var claude = new AgentProfile("c1", "claude", "Claude Code", AgentDriverKind.CliWrapper, ProviderModelCatalog.ClaudeDefaultModelLabel, CliPresetId: "claude");
+        var session = new AgentSession("s1", "ws1", "Team", ["agy", "claude"], null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+
+        // Single agent: prompt untouched
+        var soloPrompt = CliWrapperAgentDriver.BuildEffectivePrompt(new AgentTurnContext(session, agy, _tempDir, "Build feature", [], [agy]));
+        Assert.Equal("Build feature", soloPrompt);
+
+        // Multi-agent: peer roster & HANDOFF protocol injected
+        var teamPrompt = CliWrapperAgentDriver.BuildEffectivePrompt(new AgentTurnContext(session, agy, _tempDir, "Build feature", [], [agy, claude]));
+        Assert.Contains("@claude (Claude Code)", teamPrompt);
+        Assert.Contains("HANDOFF @<handle>:", teamPrompt);
+
+        Assert.True(CliWrapperAgentDriver.TryParseHandoffLine("HANDOFF @claude: Review the auth diff", out var target, out var task));
+        Assert.Equal("claude", target);
+        Assert.Equal("Review the auth diff", task);
+        Assert.False(CliWrapperAgentDriver.TryParseHandoffLine("Regular output line", out _, out _));
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);

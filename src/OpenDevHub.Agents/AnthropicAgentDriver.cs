@@ -35,6 +35,13 @@ public sealed class AnthropicAgentDriver(
             yield break;
         }
 
+        var peerList = string.Join(", ", context.AvailableAgents
+            .Where(a => !a.Handle.Equals(context.Agent.Handle, StringComparison.OrdinalIgnoreCase))
+            .Select(a => $"@{a.Handle} ({a.Name})"));
+        var systemPrompt = context.Agent.SystemPrompt ?? "You are a helpful software engineering agent working inside a local repository.";
+        if (!string.IsNullOrEmpty(peerList))
+            systemPrompt += $"\nYou can collaborate with other configured agents using the delegate_to_agent tool: {peerList}.";
+
         var messages = new List<object>();
         foreach (var m in context.History)
             messages.Add(new { role = m.SenderRole == "user" ? "user" : "assistant", content = m.Content });
@@ -52,8 +59,9 @@ public sealed class AnthropicAgentDriver(
             {
                 model = context.Agent.ModelOrCommand,
                 max_tokens = 4096,
-                system = context.Agent.SystemPrompt ?? "You are a helpful software engineering agent.",
-                messages
+                system = systemPrompt,
+                messages,
+                tools = WorkspaceToolExecutor.AnthropicToolSchemas
             });
 
             using var resp = await http.SendAsync(req, cancellationToken);

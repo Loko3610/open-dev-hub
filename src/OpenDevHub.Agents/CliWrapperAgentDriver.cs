@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using OpenDevHub.Security;
 
@@ -9,7 +10,7 @@ namespace OpenDevHub.Agents;
 /// Runs external coding CLI wrappers (claude, gemini, codex, agy, opencode, aider, or custom)
 /// inside the workspace directory and streams output as normalized AgentEvents.
 /// </summary>
-public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IAgentDriver
+public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IAgentDriver
 {
     public bool CanHandle(AgentDriverKind kind) => kind == AgentDriverKind.CliWrapper;
 
@@ -55,13 +56,29 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
                 psi.Environment[preset.EnvApiKeyName] = apiKey;
         }
 
+        var peerHandles = context.AvailableAgents
+            .Where(a => !a.Handle.Equals(context.Agent.Handle, StringComparison.OrdinalIgnoreCase))
+            .Select(a => a.Handle)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var channel = Channel.CreateUnbounded<AgentEvent>();
         using var proc = new Process { StartInfo = psi };
 
         proc.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is not null)
-                channel.Writer.TryWrite(new AgentEvent(AgentEventKind.TextDelta, context.Agent.Handle, e.Data + "\n"));
+            if (e.Data is null) return;
+            if (peerHandles.Count > 0 &&
+                TryParseHandoffLine(e.Data, out var target, out var task) &&
+                peerHandles.Contains(target))
+            {
+                channel.Writer.TryWrite(new AgentEvent(
+                    AgentEventKind.AgentHandoff,
+                    context.Agent.Handle,
+                    Text: task,
+                    TargetAgentHandle: target));
+                return;
+            }
+            channel.Writer.TryWrite(new AgentEvent(AgentEventKind.TextDelta, context.Agent.Handle, e.Data + "\n"));
         };
         proc.ErrorDataReceived += (_, e) =>
         {
@@ -106,6 +123,7 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
         var args = new List<string>();
         var model = context.Agent.ModelOrCommand?.Trim() ?? "";
         var reasoning = context.ReasoningEffort?.Trim() ?? "";
+        var effectivePrompt = BuildEffectivePrompt(context);
 
         if (!string.IsNullOrWhiteSpace(context.Agent.CliArgsTemplate))
         {
@@ -113,7 +131,7 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
             {
                 var expanded = token switch
                 {
-                    "{prompt}" => context.Prompt,
+                    "{prompt}" => effectivePrompt,
                     "{model}" => model,
                     "{reasoning}" => reasoning.ToLowerInvariant(),
                     _ => token
@@ -122,7 +140,7 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
             }
 
             if (!context.Agent.CliArgsTemplate.Contains("{prompt}", StringComparison.Ordinal))
-                args.Add(context.Prompt);
+                args.Add(effectivePrompt);
             return args;
         }
 
@@ -183,13 +201,48 @@ public sealed class CliWrapperAgentDriver(ISecretStore? secretStore = null) : IA
             if (!string.IsNullOrEmpty(preset.PromptFlag))
                 args.Add(preset.PromptFlag);
 
-            args.Add(context.Prompt);
+            args.Add(effectivePrompt);
             return args;
         }
 
-        args.Add(context.Prompt);
+        args.Add(effectivePrompt);
         return args;
     }
+
+    public static string BuildEffectivePrompt(AgentTurnContext context)
+    {
+        var peers = context.AvailableAgents
+            .Where(a => !a.Handle.Equals(context.Agent.Handle, StringComparison.OrdinalIgnoreCase))
+            .Select(a => $"@{a.Handle} ({a.Name})")
+            .ToList();
+
+        if (peers.Count == 0)
+            return context.Prompt;
+
+        return $"""
+            [Multi-Agent Team] You are @{context.Agent.Handle}. Peer agents available: {string.Join(", ", peers)}.
+            If you want a peer agent to handle a subtask, put a standalone line: HANDOFF @<handle>: <task>
+
+            {context.Prompt}
+            """;
+    }
+
+    public static bool TryParseHandoffLine(string line, out string targetHandle, out string task)
+    {
+        var match = HandoffLineRegex().Match(line);
+        if (match.Success)
+        {
+            targetHandle = match.Groups[1].Value.Trim().ToLowerInvariant();
+            task = match.Groups[2].Value.Trim();
+            return targetHandle.Length > 0 && task.Length > 0;
+        }
+        targetHandle = "";
+        task = "";
+        return false;
+    }
+
+    [GeneratedRegex(@"^\s*HANDOFF\s+@?([A-Za-z0-9_-]+)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex HandoffLineRegex();
 
     public static async Task<IReadOnlyList<string>> DiscoverAgyModelsAsync(CancellationToken cancellationToken = default)
     {

@@ -349,9 +349,8 @@
                         <MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" Style="font-size:14px; color:#8a9bb0;" />
                         <select class="odh-inline-select" value="@PermissionSelectValue" @onchange="OnPermissionSelectChanged"
                                 disabled="@(_interactionMode == AgentInteractionMode.Plan)" title="Tool Access">
-                            <option value="default">Auto</option>
-                            <option value="supervised">Supervised</option>
                             <option value="full">Full Access</option>
+                            <option value="supervised">Supervised</option>
                             <option value="ro">Read-Only</option>
                         </select>
 
@@ -443,7 +442,7 @@
     private string _selectedModel = "";
     private string _selectedReasoning = "Medium";
     private AgentInteractionMode _interactionMode = AgentInteractionMode.Chat;
-    private ToolApprovalPolicy? _permissionOverride;
+    private ToolApprovalPolicy _permissionOverride = ToolApprovalPolicy.AutoApprove;
     private string _prompt = "";
     private bool _enterSends = true;
     private bool _isRunning;
@@ -467,9 +466,8 @@
     private string PermissionSelectValue => _permissionOverride switch
     {
         ToolApprovalPolicy.AskOnWriteAndShell => "supervised",
-        ToolApprovalPolicy.AutoApprove => "full",
         ToolApprovalPolicy.ReadOnly => "ro",
-        _ => "default"
+        _ => "full"
     };
 
     protected override async Task OnInitializedAsync()
@@ -531,9 +529,8 @@
         _permissionOverride = e.Value?.ToString() switch
         {
             "supervised" => ToolApprovalPolicy.AskOnWriteAndShell,
-            "full" => ToolApprovalPolicy.AutoApprove,
             "ro" => ToolApprovalPolicy.ReadOnly,
-            _ => null
+            _ => ToolApprovalPolicy.AutoApprove
         };
     }
 
