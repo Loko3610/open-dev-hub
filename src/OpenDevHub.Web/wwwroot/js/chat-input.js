@@ -1,5 +1,5 @@
 window.openDevHubChat = {
-    initComposer(textareaId, sendBtnId) {
+    initComposer(textareaId, sendBtnId, fileInputId, dotNetRef) {
         const ta = document.getElementById(textareaId);
         if (!ta || ta.dataset.odhBound === "1") return;
         ta.dataset.odhBound = "1";
@@ -13,6 +13,20 @@ window.openDevHubChat = {
             ta.style.overflowY = ta.scrollHeight > maxHeight ? "auto" : "hidden";
         };
 
+        const uploadFile = async (file) => {
+            if (!file || !file.type || !file.type.startsWith("image/")) return;
+            const fd = new FormData();
+            fd.append("file", file, file.name || "pasted-image.png");
+            try {
+                const res = await fetch("/api/chat/uploads", { method: "POST", body: fd });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (dotNetRef && data.path && data.url) {
+                    await dotNetRef.invokeMethodAsync("OnImageUploaded", data.path, data.url, data.name || "image.png");
+                }
+            } catch { /* best-effort upload */ }
+        };
+
         ta.addEventListener("input", resize);
         ta.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ta.dataset.enterSends === "true") {
@@ -22,7 +36,36 @@ window.openDevHubChat = {
             }
         });
 
+        ta.addEventListener("paste", (e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            for (const item of items) {
+                if (item.kind === "file" && item.type.startsWith("image/")) {
+                    const file = item.getAsFile();
+                    if (file) {
+                        e.preventDefault();
+                        uploadFile(file);
+                    }
+                }
+            }
+        });
+
+        const fileInput = document.getElementById(fileInputId);
+        if (fileInput && fileInput.dataset.odhBound !== "1") {
+            fileInput.dataset.odhBound = "1";
+            fileInput.addEventListener("change", async () => {
+                for (const file of Array.from(fileInput.files || [])) {
+                    await uploadFile(file);
+                }
+                fileInput.value = "";
+            });
+        }
+
         resize();
+    },
+
+    triggerFilePicker(fileInputId) {
+        document.getElementById(fileInputId)?.click();
     },
 
     resetHeight(textareaId) {

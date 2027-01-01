@@ -1,5 +1,6 @@
 @page "/"
 @attribute [Authorize]
+@implements IDisposable
 @inject AgentStore AgentStore
 @inject AgentOrchestrator Orchestrator
 @inject WorkspaceRegistry Workspaces
@@ -75,14 +76,15 @@
                                 <div style="font-size:10.5px; color:#8a9bb0; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">@u.ProviderKey</div>
                                 @foreach (var b in buckets)
                                 {
+                                    var rem = Math.Clamp(100.0 - b.PercentUsed, 0.0, 100.0);
                                     var resetHint = FormatResetCountdown(b.ResetsAt);
-                                    <div title="@(string.IsNullOrEmpty(resetHint) ? b.Label : $"{b.Label} — resets {resetHint}")">
+                                    <div title="@(string.IsNullOrEmpty(resetHint) ? $"{b.Label}: {rem:0}% remaining" : $"{b.Label}: {rem:0}% remaining — resets in {resetHint}")">
                                         <div style="display:flex; justify-content:space-between; align-items:baseline; gap:6px; font-size:11px; color:#b8b8c2;">
                                             <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@b.Label</span>
-                                            <span style="font-family:monospace; color:#8b8b96; flex-shrink:0;">@($"{b.PercentUsed:0}%") used@(string.IsNullOrEmpty(resetHint) ? "" : $" · {resetHint}")</span>
+                                            <span style="font-family:monospace; color:#8b8b96; flex-shrink:0;">@($"{rem:0}%") left@(string.IsNullOrEmpty(resetHint) ? "" : $" · {resetHint}")</span>
                                         </div>
                                         <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:2px; overflow:hidden;">
-                                            <div style="height:100%; width:@($"{b.PercentUsed:0}%"); background:@(b.PercentUsed >= 90 ? "#ef4444" : b.PercentUsed >= 75 ? "#f59e0b" : "#10b981");"></div>
+                                            <div style="height:100%; width:@($"{rem:0}%"); background:@(rem <= 10 ? "#ef4444" : rem <= 25 ? "#f59e0b" : "#10b981");"></div>
                                         </div>
                                     </div>
                                 }
@@ -97,8 +99,9 @@
                                 </div>
                                 @if (u.BillingMode == ProviderBillingMode.SubscriptionQuota && u.QuotaPercentUsed is { } pct)
                                 {
+                                    var rem = Math.Clamp(100.0 - pct, 0.0, 100.0);
                                     <div style="height:3px; background:#1e1e24; border-radius:999px; margin-top:3px; overflow:hidden;">
-                                        <div style="height:100%; width:@($"{pct:0}%"); background:@(pct >= 90 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "#10b981");"></div>
+                                        <div style="height:100%; width:@($"{rem:0}%"); background:@(rem <= 10 ? "#ef4444" : rem <= 25 ? "#f59e0b" : "#10b981");"></div>
                                     </div>
                                 }
                             </div>
@@ -161,8 +164,11 @@
                     {
                         @if (item.Kind == AgentEventKind.AgentHandoff)
                         {
-                            <div style="align-self:center; font-size:11.5px; color:#2dd4bf; background:rgba(45,212,191,0.08); border:1px solid rgba(45,212,191,0.28); padding:3px 11px; border-radius:999px;">
-                                ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle: @item.Text
+                            <div style="align-self:stretch; font-size:12.5px; line-height:1.55; color:#6ee7b7; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.32); padding:9px 13px; border-radius:10px;">
+                                <div style="font-size:11.5px; font-weight:600; color:#10b981; margin-bottom:3px;">
+                                    ↪ @@@item.AgentHandle → @@@item.TargetAgentHandle
+                                </div>
+                                <div style="color:#d6e2f0; white-space:pre-wrap; overflow-wrap:anywhere;">@item.Text</div>
                             </div>
                         }
                         else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
@@ -173,8 +179,23 @@
                         }
                         else if (item.AgentHandle == "user")
                         {
-                            <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; white-space:pre-wrap;">
-                                @item.Text
+                            var (userText, userImgUrls) = SplitUserMessageImages(item.Text);
+                            <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; display:flex; flex-direction:column; gap:8px;">
+                                @if (userImgUrls.Count > 0)
+                                {
+                                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                        @foreach (var url in userImgUrls)
+                                        {
+                                            <a href="@url" target="_blank" rel="noopener noreferrer">
+                                                <img src="@url" alt="Attached image" style="max-width:220px; max-height:160px; border-radius:8px; border:1px solid #2e4058; display:block;" />
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(userText))
+                                {
+                                    <div style="white-space:pre-wrap;">@userText</div>
+                                }
                             </div>
                         }
                         else if (item.Kind == AgentEventKind.ThinkingDelta)
@@ -310,13 +331,35 @@
 
                 <!-- Inner Prompt Box -->
                 <div class="odh-composer-inner">
+                    @if (_attachedImages.Count > 0)
+                    {
+                        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                            @foreach (var img in _attachedImages)
+                            {
+                                <div style="position:relative; display:inline-flex; align-items:center; gap:6px; background:#131b26; border:1px solid #202d3f; border-radius:8px; padding:4px 8px 4px 4px;">
+                                    <img src="@img.Url" alt="@img.Name" style="width:36px; height:36px; object-fit:cover; border-radius:5px;" />
+                                    <span style="font-size:11.5px; color:#b8c6d8; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@img.Name</span>
+                                    <button type="button" title="Remove image" @onclick="@(() => _attachedImages.Remove(img))"
+                                            style="background:none; border:none; color:#8a9bb0; cursor:pointer; font-size:14px; line-height:1; padding:0 2px;">×</button>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <input id="odh-chat-image-input" type="file" accept="image/*" multiple style="display:none;" />
+
                     <textarea id="odh-chat-prompt"
                               data-enter-sends="@(_enterSends ? "true" : "false")"
                               class="odh-prompt-textarea" rows="1" @bind="_prompt" @bind:event="oninput"
-                              placeholder="@(_enterSends ? "Ask anything (Enter to send, Shift+Enter for new line)" : "Ask anything, @@ to mention, / for actions")"
+                              placeholder="@(_enterSends ? "Ask anything or paste an image (Enter to send, Shift+Enter for new line)" : "Ask anything, paste an image, @@ to mention")"
                               disabled="@_isRunning"></textarea>
 
                     <div class="odh-composer-footer">
+                        <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; padding:3px 6px;"
+                                title="Attach image (or paste into box)" disabled="@_isRunning"
+                                @onclick="TriggerImagePickerAsync">
+                            <MudIcon Icon="@Icons.Material.Outlined.Image" Size="Size.Small" Style="font-size:15px; color:#8a9bb0;" />
+                        </button>
                         <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Size="Size.Small" Style="font-size:14px; color:#10b981;" />
                         <select class="odh-inline-select" value="@_selectedAgentHandle" @onchange="OnAgentSelectChanged" title="Agent">
                             <option value="">Auto</option>
@@ -366,7 +409,7 @@
                         else
                         {
                             <button id="odh-chat-send" class="odh-send-pill" title="Send" @onclick="SendAsync"
-                                    disabled="@(string.IsNullOrWhiteSpace(_prompt) || _profiles.Count == 0)">Send ↑</button>
+                                    disabled="@((string.IsNullOrWhiteSpace(_prompt) && _attachedImages.Count == 0) || _profiles.Count == 0)">Send ↑</button>
                         }
                     </div>
                 </div>
@@ -443,9 +486,13 @@
     private string _selectedReasoning = "Medium";
     private AgentInteractionMode _interactionMode = AgentInteractionMode.Chat;
     private ToolApprovalPolicy _permissionOverride = ToolApprovalPolicy.AutoApprove;
+    private sealed record AttachedImage(string Path, string Url, string Name);
+
     private string _prompt = "";
     private bool _enterSends = true;
     private bool _isRunning;
+    private readonly List<AttachedImage> _attachedImages = [];
+    private DotNetObjectReference<Chat>? _dotNetRef;
     private readonly Dictionary<string, HashSet<string>> _choiceSelections = new();
     private readonly Dictionary<string, string> _choiceWriteIns = new();
     private readonly HashSet<string> _answeredChoices = new();
@@ -506,10 +553,26 @@
     {
         if (firstRender)
         {
-            try { await JS.InvokeVoidAsync("openDevHubChat.initComposer", "odh-chat-prompt", "odh-chat-send"); }
+            try
+            {
+                _dotNetRef = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("openDevHubChat.initComposer", "odh-chat-prompt", "odh-chat-send", "odh-chat-image-input", _dotNetRef);
+            }
             catch { /* JS not ready during prerender */ }
         }
     }
+
+    [JSInvokable]
+    public void OnImageUploaded(string path, string url, string name)
+    {
+        _attachedImages.Add(new AttachedImage(path, url, name));
+        StateHasChanged();
+    }
+
+    private Task TriggerImagePickerAsync() =>
+        JS.InvokeVoidAsync("openDevHubChat.triggerFilePicker", "odh-chat-image-input").AsTask();
+
+    public void Dispose() => _dotNetRef?.Dispose();
 
     private void OnAgentSelectChanged(ChangeEventArgs e)
     {
@@ -579,10 +642,14 @@
 
     private async Task SendAsync()
     {
-        if (_session is null || string.IsNullOrWhiteSpace(_prompt)) return;
+        if (_session is null || (string.IsNullOrWhiteSpace(_prompt) && _attachedImages.Count == 0)) return;
 
-        var text = _prompt.Trim();
+        var baseText = string.IsNullOrWhiteSpace(_prompt) ? "Inspect the attached image(s)." : _prompt.Trim();
+        var text = _attachedImages.Count == 0
+            ? baseText
+            : $"{baseText}\n\n[Attached images - inspect using read_file]:\n{string.Join('\n', _attachedImages.Select(i => $"- {i.Path}"))}";
         _prompt = "";
+        _attachedImages.Clear();
         try { await JS.InvokeVoidAsync("openDevHubChat.resetHeight", "odh-chat-prompt"); } catch { }
         _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, "user", text));
         _activity.ResetForNewTurn();
@@ -705,6 +772,27 @@
         await SendAsync();
     }
 
+    private static (string Text, List<string> ImageUrls) SplitUserMessageImages(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return ("", []);
+        const string marker = "[Attached images - inspect using read_file]:";
+        var idx = raw.IndexOf(marker, StringComparison.Ordinal);
+        if (idx < 0) return (raw, []);
+
+        var text = raw[..idx].Trim();
+        var tail = raw[(idx + marker.Length)..];
+        var urls = new List<string>();
+        foreach (var line in tail.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = line.Trim().TrimStart('-').Trim();
+            if (trimmed.Length == 0) continue;
+            var fileName = Path.GetFileName(trimmed);
+            if (!string.IsNullOrEmpty(fileName))
+                urls.Add($"/api/chat/uploads/{fileName}");
+        }
+        return (text, urls);
+    }
+
     private static string FormatAge(DateTimeOffset dt)
     {
         var diff = DateTimeOffset.UtcNow - dt;
@@ -715,7 +803,7 @@
 
     private static string FormatUsageLabel(ProviderUsageSummary u) => u.BillingMode switch
     {
-        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct => $"{pct:0}% used",
+        ProviderBillingMode.SubscriptionQuota when u.QuotaPercentUsed is { } pct => $"{Math.Clamp(100.0 - pct, 0.0, 100.0):0}% left",
         ProviderBillingMode.SubscriptionQuota => $"{u.RequestCount} req",
         ProviderBillingMode.LocalFree => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · local",
         _ => $"{FormatTokens(u.InputTokens + u.OutputTokens)} · ${u.EstimatedCostUsd:0.00}"

@@ -70,9 +70,13 @@ public sealed partial class AgentOrchestrator
                     continue;
                 }
 
-                var effectiveAgent = ApplyTurnOverrides(currentAgent, interactionMode, modelOverride, permissionOverride);
-                var effectiveReasoning = !string.IsNullOrWhiteSpace(reasoningEffort)
-                    ? reasoningEffort
+                // Composer model/reasoning overrides apply only to the primary agent; handed-off subagents use their own profile defaults
+                var turnModelOverride = parentHandle is null ? modelOverride : null;
+                var turnReasoningOverride = parentHandle is null ? reasoningEffort : null;
+
+                var effectiveAgent = ApplyTurnOverrides(currentAgent, interactionMode, turnModelOverride, permissionOverride);
+                var effectiveReasoning = !string.IsNullOrWhiteSpace(turnReasoningOverride)
+                    ? turnReasoningOverride
                     : currentAgent.DefaultReasoning
                       ?? ProviderModelCatalog.GetCapabilities(currentAgent.DriverKind, currentAgent.CliPresetId).DefaultReasoning;
                 var history = await _store.GetMessagesAsync(sessionId, cancellationToken);

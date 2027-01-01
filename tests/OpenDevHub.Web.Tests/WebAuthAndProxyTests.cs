@@ -30,6 +30,7 @@ public sealed class WebAuthAndProxyTests : IDisposable
     [InlineData("/vnc/")]
     [InlineData("/android/")]
     [InlineData("/ws/terminal?session=test")]
+    [InlineData("/api/chat/uploads/test.png")]
     public async Task YarpProxyRoutes_RequireAuthentication(string route)
     {
         await using var factory = CreateFactory();
@@ -148,6 +149,40 @@ public sealed class WebAuthAndProxyTests : IDisposable
 
         Assert.Equal(OpenDevHub.Web.Services.ChatSegmentKind.HtmlMockup, segs[2].Kind);
         Assert.Contains("<!doctype html>", segs[2].Content);
+    }
+
+    [Fact]
+    public async Task ChatUploadsEndpoint_SavesAndServesImagesAfterLogin()
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+
+        using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string> { ["password"] = "UploadTest!2027" });
+        var signIn = await client.PostAsync("/auth/login", loginForm);
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+
+        using var multipart = new MultipartFormDataContent();
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        var fileContent = new ByteArrayContent(pngBytes);
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        multipart.Add(fileContent, "file", "screenshot.png");
+
+        var uploadResp = await client.PostAsync("/api/chat/uploads", multipart);
+        Assert.Equal(HttpStatusCode.OK, uploadResp.StatusCode);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync());
+        var url = doc.RootElement.GetProperty("url").GetString()!;
+        var savedPath = doc.RootElement.GetProperty("path").GetString()!;
+        Assert.True(File.Exists(savedPath));
+
+        var fetchResp = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, fetchResp.StatusCode);
+        Assert.Equal("image/png", fetchResp.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(pngBytes, await fetchResp.Content.ReadAsByteArrayAsync());
     }
 
     private static WebApplicationFactory<Program> CreateFactory() =>

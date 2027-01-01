@@ -83,10 +83,11 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
         proc.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
-            // Strip terminal spinner carriage-return frames (e.g. "\r⠋ Thinking...\r   msg")
-            var cleaned = e.Data.Contains('\r')
-                ? e.Data.Split('\r', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? ""
-                : e.Data.Trim();
+            // Strip terminal spinner carriage-return frames and ANSI color sequences
+            var frame = e.Data.Contains('\r')
+                ? e.Data.Split('\r', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? ""
+                : e.Data;
+            var cleaned = AnsiEscapeRegex().Replace(frame, "").Trim();
             if (cleaned.Length > 0)
                 channel.Writer.TryWrite(new AgentEvent(AgentEventKind.ThinkingDelta, context.Agent.Handle, cleaned + "\n"));
         };
@@ -243,6 +244,9 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
 
     [GeneratedRegex(@"^\s*HANDOFF\s+@?([A-Za-z0-9_-]+)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
     private static partial Regex HandoffLineRegex();
+
+    [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
+    private static partial Regex AnsiEscapeRegex();
 
     public static async Task<IReadOnlyList<string>> DiscoverAgyModelsAsync(CancellationToken cancellationToken = default)
     {

@@ -146,6 +146,70 @@ app.Map("/ws/terminal", async (HttpContext ctx, PtyTerminalService pty, Workspac
     await pty.HandleWebSocketAsync(ws, cwd, session, ctx.RequestAborted);
 }).RequireAuthorization();
 
+var uploadsDir = Path.Combine(dataDir, "uploads");
+Directory.CreateDirectory(uploadsDir);
+
+app.MapPost("/api/chat/uploads", async (HttpRequest req, CancellationToken ct) =>
+{
+    if (!req.HasFormContentType)
+        return Results.BadRequest(new { error = "Expected multipart/form-data." });
+
+    var form = await req.ReadFormAsync(ct);
+    var file = form.Files.FirstOrDefault();
+    if (file is null || file.Length == 0)
+        return Results.BadRequest(new { error = "No image uploaded." });
+    if (file.Length > 15 * 1024 * 1024)
+        return Results.BadRequest(new { error = "Image exceeds 15 MB limit." });
+
+    var ext = Path.GetExtension(file.FileName)?.ToLowerInvariant();
+    if (string.IsNullOrEmpty(ext))
+    {
+        ext = file.ContentType?.ToLowerInvariant() switch
+        {
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            "image/gif" => ".gif",
+            _ => ".png"
+        };
+    }
+
+    if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".gif"))
+        return Results.BadRequest(new { error = "Unsupported image format." });
+
+    var safeName = $"{Guid.NewGuid():N}{ext}";
+    var fullPath = Path.Combine(uploadsDir, safeName);
+    await using (var fs = File.Create(fullPath))
+        await file.CopyToAsync(fs, ct);
+
+    return Results.Ok(new
+    {
+        path = fullPath,
+        url = $"/api/chat/uploads/{safeName}",
+        name = string.IsNullOrWhiteSpace(file.FileName) ? safeName : Path.GetFileName(file.FileName)
+    });
+}).RequireAuthorization()
+  .DisableAntiforgery();
+
+app.MapGet("/api/chat/uploads/{fileName}", (string fileName) =>
+{
+    var clean = Path.GetFileName(fileName);
+    if (string.IsNullOrWhiteSpace(clean) || clean != fileName)
+        return Results.BadRequest();
+
+    var fullPath = Path.Combine(uploadsDir, clean);
+    if (!File.Exists(fullPath))
+        return Results.NotFound();
+
+    var contentType = Path.GetExtension(clean).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        _ => "image/png"
+    };
+    return Results.File(fullPath, contentType);
+}).RequireAuthorization();
+
 app.MapReverseProxy();
 
 app.MapRazorComponents<App>()

@@ -385,6 +385,35 @@ public sealed class AgentModuleTests : IDisposable
         Assert.False(CliWrapperAgentDriver.TryParseHandoffLine("Regular output line", out _, out _));
     }
 
+    [Fact]
+    public async Task AgentOrchestrator_SubagentUsesOwnProfileModelInsteadOfPrimaryOverride()
+    {
+        var dbPath = Path.Combine(_tempDir, "subagent-model.db");
+        var store = new AgentStore(dbPath);
+
+        var agy = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "gemini-4-neon-medium", CliPresetId: "agy", IsCoordinator: true);
+        var opencode = new AgentProfile("o1", "opencode", "OpenCode", AgentDriverKind.CliWrapper, "default", CliPresetId: "opencode", DefaultReasoning: "Low");
+        await store.SaveProfileAsync(agy);
+        await store.SaveProfileAsync(opencode);
+
+        var session = await store.CreateSessionAsync("ws1", "Handoff Model Test", ["agy", "opencode"]);
+
+        var observedModels = new Dictionary<string, string>();
+        var driver = new DelegateDriver(ctx =>
+        {
+            observedModels[ctx.Agent.Handle] = ctx.Agent.ModelOrCommand;
+            if (ctx.Agent.Handle == "agy")
+                return [new AgentEvent(AgentEventKind.AgentHandoff, "agy", Text: "Review auth", TargetAgentHandle: "opencode"), new AgentEvent(AgentEventKind.Completed, "agy")];
+            return [new AgentEvent(AgentEventKind.TextDelta, "opencode", "Looks good"), new AgentEvent(AgentEventKind.Completed, "opencode")];
+        });
+
+        var orchestrator = new AgentOrchestrator(store, [driver]);
+        await foreach (var _ in orchestrator.SendUserMessageAsync(session.Id, _tempDir, "Delegate review", modelOverride: "gemini-4-neon-high", reasoningEffort: "XHigh")) { }
+
+        Assert.Equal("gemini-4-neon-high", observedModels["agy"]);
+        Assert.Equal("default", observedModels["opencode"]);
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
