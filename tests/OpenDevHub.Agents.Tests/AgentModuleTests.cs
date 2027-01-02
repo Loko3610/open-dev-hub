@@ -550,6 +550,113 @@ public sealed class AgentModuleTests : IDisposable
         Assert.All(msgs2, m => Assert.Equal(s2.Id, m.SessionId));
     }
 
+    [Fact]
+    public void CliWrapperAgentDriver_CapturesSessionIdAndPassesResumeFlagAndHistoryFallback()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var peers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. ParseStreamJsonLine extracts conversation_id from init and step_update events
+        const string initLine = """{"event":"init","conversation_id":"conv-agy-123","init":{"cwd":"/repo"}}""";
+        var rInit = CliWrapperAgentDriver.ParseStreamJsonLine(initLine, "agy", seen, peers);
+        Assert.Equal("conv-agy-123", rInit.SessionId);
+
+        const string stepLine = """{"event":"step_update","step_update":{"conversation_id":"conv-agy-123","step_type":"user_input","state":"DONE"}}""";
+        var rStep = CliWrapperAgentDriver.ParseStreamJsonLine(stepLine, "agy", seen, peers);
+        Assert.Equal("conv-agy-123", rStep.SessionId);
+
+        // 2. BuildArguments passes --conversation <id> for agy when ExternalSessionId has an entry for agy
+        var agyPreset = CliAgentPresets.Find("agy")!;
+        var opencodePreset = CliAgentPresets.Find("opencode")!;
+        var agyProfile = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, ProviderModelCatalog.AgyDefaultModelLabel, CliPresetId: "agy");
+        var opencodeProfile = new AgentProfile("o1", "opencode", "OpenCode", AgentDriverKind.CliWrapper, "default", CliPresetId: "opencode");
+
+        var now = DateTimeOffset.UtcNow;
+        var priorHistory = new List<AgentMessage>
+        {
+            new("m1", "s1", "user", "user", "Inspect screenshot\n\n[Attached images - inspect using read_file]:\n- /tmp/bug.png", "agy", now),
+            new("m2", "s1", "agent", "agy", "Found the root cause. Want me to fix it?", null, now.AddSeconds(1)),
+            new("m3", "s1", "user", "user", "yes please", "agy", now.AddSeconds(2))
+        };
+
+        var sessionWithAgyId = new AgentSession(
+            "s1", "ws1", "Bug fix", ["agy", "opencode"],
+            AgentSession.MergeExternalSessionId(null, "agy", "conv-agy-123"),
+            now, now);
+
+        // Resuming agy: passes --conversation conv-agy-123 and does NOT re-inject redundant history since agy was last speaker
+        var agyCtx = new AgentTurnContext(sessionWithAgyId, agyProfile, _tempDir, "yes please", priorHistory, [agyProfile]);
+        var agyArgs = CliWrapperAgentDriver.BuildArguments(agyCtx, agyPreset);
+        Assert.Equal(["--output-format", "stream-json", "--conversation", "conv-agy-123", "--mode", "accept-edits", "-p", "yes please"], agyArgs);
+
+        // Switching to opencode (no native session ID yet): omits --session and injects compact [Conversation History] including image path
+        var opencodeCtx = new AgentTurnContext(sessionWithAgyId, opencodeProfile, _tempDir, "yes please", priorHistory, [opencodeProfile]);
+        var opencodeArgs = CliWrapperAgentDriver.BuildArguments(opencodeCtx, opencodePreset);
+        Assert.DoesNotContain("--session", opencodeArgs);
+        var opencodePrompt = opencodeArgs[^1];
+        Assert.Contains("[Conversation History]", opencodePrompt);
+        Assert.Contains("/tmp/bug.png", opencodePrompt);
+        Assert.Contains("@agy: Found the root cause. Want me to fix it?", opencodePrompt);
+        Assert.EndsWith("yes please", opencodePrompt);
+        // Trailing duplicate of the current user prompt is not repeated inside history
+        Assert.DoesNotContain("User: yes please", opencodePrompt);
+
+        // When another agent spoke after agy, resuming agy relays only the missed turns
+        var interAgentHistory = new List<AgentMessage>(priorHistory)
+        {
+            new("m4", "s1", "agent", "opencode", "I checked the tests too.", null, now.AddSeconds(3)),
+            new("m5", "s1", "user", "user", "Go ahead @agy", "agy", now.AddSeconds(4))
+        };
+        var agyResumeAfterOther = CliWrapperAgentDriver.BuildEffectivePrompt(
+            new AgentTurnContext(sessionWithAgyId, agyProfile, _tempDir, "Go ahead @agy", interAgentHistory, [agyProfile]),
+            hasNativeSession: true);
+        Assert.Contains("[Recent Conversation Updates]", agyResumeAfterOther);
+        Assert.Contains("@opencode: I checked the tests too.", agyResumeAfterOther);
+        Assert.DoesNotContain("Found the root cause", agyResumeAfterOther);
+    }
+
+    [Fact]
+    public async Task AgentOrchestrator_PersistsPerAgentExternalSessionIdsAcrossTurns()
+    {
+        var dbPath = Path.Combine(_tempDir, "ext-session.db");
+        var store = new AgentStore(dbPath);
+
+        var agy = new AgentProfile("a1", "agy", "Agy", AgentDriverKind.CliWrapper, "default", CliPresetId: "agy");
+        var opencode = new AgentProfile("o1", "opencode", "OpenCode", AgentDriverKind.CliWrapper, "default", CliPresetId: "opencode");
+        await store.SaveProfileAsync(agy);
+        await store.SaveProfileAsync(opencode);
+
+        var session = await store.CreateSessionAsync("ws1", "Session Resume Test", ["agy", "opencode"]);
+
+        var observedExtIds = new List<string?>();
+        var driver = new DelegateDriver(ctx =>
+        {
+            observedExtIds.Add(ctx.Session.GetExternalSessionId(ctx.Agent.Handle));
+            var emittedId = ctx.Agent.Handle == "agy" ? "conv-agy-001" : "ses-oc-002";
+            return
+            [
+                new AgentEvent(AgentEventKind.TextDelta, ctx.Agent.Handle, $"Ack from {ctx.Agent.Handle}"),
+                new AgentEvent(AgentEventKind.Completed, ctx.Agent.Handle, ExternalSessionId: emittedId)
+            ];
+        }, AgentDriverKind.CliWrapper);
+
+        var orchestrator = new AgentOrchestrator(store, [driver]);
+
+        // Turn 1 (agy): no prior external session ID -> emits conv-agy-001
+        await CollectAsync(orchestrator.SendUserMessageAsync(session.Id, _tempDir, "First turn", explicitAgentHandle: "agy"));
+        // Turn 2 (opencode): no prior external session ID for opencode -> emits ses-oc-002 without clobbering agy's ID
+        await CollectAsync(orchestrator.SendUserMessageAsync(session.Id, _tempDir, "Second turn", explicitAgentHandle: "opencode"));
+        // Turn 3 (agy): receives conv-agy-001 from store
+        await CollectAsync(orchestrator.SendUserMessageAsync(session.Id, _tempDir, "Third turn", explicitAgentHandle: "agy"));
+
+        Assert.Equal([null, null, "conv-agy-001"], observedExtIds);
+
+        var reloaded = await store.GetSessionAsync(session.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal("conv-agy-001", reloaded!.GetExternalSessionId("agy"));
+        Assert.Equal("ses-oc-002", reloaded.GetExternalSessionId("opencode"));
+    }
+
     private static async Task<List<AgentEvent>> CollectAsync(IAsyncEnumerable<AgentEvent> stream)
     {
         var list = new List<AgentEvent>();

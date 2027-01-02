@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
@@ -67,6 +68,7 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
         var streamedText = false;
         long totalInputTokens = 0;
         long totalOutputTokens = 0;
+        string? capturedSessionId = null;
 
         var channel = Channel.CreateUnbounded<AgentEvent>();
         using var proc = new Process { StartInfo = psi };
@@ -81,8 +83,17 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
                 if (parsed.EmittedText) streamedText = true;
                 if (parsed.InputTokens > 0) totalInputTokens = parsed.InputTokens;
                 if (parsed.OutputTokens > 0) totalOutputTokens = parsed.OutputTokens;
-                foreach (var ev in parsed.Events)
+                var newlyCaptured = !string.IsNullOrWhiteSpace(parsed.SessionId) &&
+                    !string.Equals(parsed.SessionId, capturedSessionId, StringComparison.Ordinal);
+                if (newlyCaptured)
+                    capturedSessionId = parsed.SessionId;
+                for (var i = 0; i < parsed.Events.Count; i++)
+                {
+                    var ev = parsed.Events[i];
+                    if (i == 0 && newlyCaptured && ev.ExternalSessionId is null)
+                        ev = ev with { ExternalSessionId = capturedSessionId };
                     channel.Writer.TryWrite(ev);
+                }
                 return;
             }
 
@@ -125,8 +136,14 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
                         AgentEventKind.Completed,
                         context.Agent.Handle,
                         InputTokens: totalInputTokens > 0 ? totalInputTokens : null,
-                        OutputTokens: totalOutputTokens > 0 ? totalOutputTokens : null)
-                    : new AgentEvent(AgentEventKind.Error, context.Agent.Handle, $"CLI exited with code {proc.ExitCode}.", IsError: true));
+                        OutputTokens: totalOutputTokens > 0 ? totalOutputTokens : null,
+                        ExternalSessionId: capturedSessionId)
+                    : new AgentEvent(
+                        AgentEventKind.Error,
+                        context.Agent.Handle,
+                        $"CLI exited with code {proc.ExitCode}.",
+                        IsError: true,
+                        ExternalSessionId: capturedSessionId));
             }
             catch (OperationCanceledException)
             {
@@ -147,17 +164,24 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
         var args = new List<string>();
         var model = context.Agent.ModelOrCommand?.Trim() ?? "";
         var reasoning = context.ReasoningEffort?.Trim() ?? "";
-        var effectivePrompt = BuildEffectivePrompt(context);
+        var externalSessionId = context.Session.GetExternalSessionId(context.Agent.Handle);
+        var hasCustomTemplate = !string.IsNullOrWhiteSpace(context.Agent.CliArgsTemplate);
+        var useNativeResume = !string.IsNullOrWhiteSpace(externalSessionId)
+            && (hasCustomTemplate
+                ? context.Agent.CliArgsTemplate!.Contains("{session}", StringComparison.Ordinal)
+                : !string.IsNullOrWhiteSpace(preset?.ResumeFlag));
+        var effectivePrompt = BuildEffectivePrompt(context, hasNativeSession: useNativeResume);
 
-        if (!string.IsNullOrWhiteSpace(context.Agent.CliArgsTemplate))
+        if (hasCustomTemplate)
         {
-            foreach (var token in context.Agent.CliArgsTemplate.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var token in context.Agent.CliArgsTemplate!.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 var expanded = token switch
                 {
                     "{prompt}" => effectivePrompt,
                     "{model}" => model,
                     "{reasoning}" => reasoning.ToLowerInvariant(),
+                    "{session}" => externalSessionId ?? "",
                     _ => token
                 };
                 args.Add(expanded);
@@ -171,6 +195,12 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
         if (preset is not null)
         {
             args.AddRange(preset.DefaultArgs);
+
+            if (useNativeResume)
+            {
+                args.Add(preset.ResumeFlag!);
+                args.Add(externalSessionId!);
+            }
 
             var hasConcreteModel = !string.IsNullOrWhiteSpace(model)
                 && !model.Equals("default", StringComparison.OrdinalIgnoreCase)
@@ -233,29 +263,149 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
         return args;
     }
 
-    public static string BuildEffectivePrompt(AgentTurnContext context)
+    private const int MaxHistoryMessages = 20;
+    private const int MaxHistoryChars = 12_000;
+    private const int MaxSingleMessageChars = 2_000;
+
+    public static string BuildEffectivePrompt(AgentTurnContext context, bool hasNativeSession = false)
     {
         var peers = context.AvailableAgents
             .Where(a => !a.Handle.Equals(context.Agent.Handle, StringComparison.OrdinalIgnoreCase))
             .Select(a => $"@{a.Handle} ({a.Name})")
             .ToList();
 
-        if (peers.Count == 0)
+        var historyBlock = BuildHistoryBlock(context, hasNativeSession);
+
+        if (peers.Count == 0 && string.IsNullOrEmpty(historyBlock))
             return context.Prompt;
 
-        return $"""
-            [Multi-Agent Team] You are @{context.Agent.Handle}. Peer agents available: {string.Join(", ", peers)}.
-            If you want a peer agent to handle a subtask, put a standalone line: HANDOFF @<handle>: <task>
+        var sections = new List<string>(3);
+        if (peers.Count > 0)
+        {
+            sections.Add($"""
+                [Multi-Agent Team] You are @{context.Agent.Handle}. Peer agents available: {string.Join(", ", peers)}.
+                If you want a peer agent to handle a subtask, put a standalone line: HANDOFF @<handle>: <task>
+                """);
+        }
 
-            {context.Prompt}
-            """;
+        if (!string.IsNullOrEmpty(historyBlock))
+            sections.Add(historyBlock);
+
+        sections.Add(context.Prompt);
+        return string.Join("\n\n", sections);
+    }
+
+    private static string BuildHistoryBlock(AgentTurnContext context, bool hasNativeSession)
+    {
+        var history = context.History;
+        if (history.Count == 0)
+            return "";
+
+        // AgentOrchestrator persists the current turn before invoking the driver; exclude that trailing duplicate
+        var endExclusive = history.Count;
+        var last = history[endExclusive - 1];
+        if (string.Equals(last.Content, context.Prompt, StringComparison.Ordinal) &&
+            last.SenderRole.Equals("user", StringComparison.OrdinalIgnoreCase))
+        {
+            endExclusive--;
+        }
+        else if (last.SenderRole.Equals("agent", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(context.Prompt, $"Message from @{last.SenderHandle}: {last.Content}", StringComparison.Ordinal))
+        {
+            endExclusive--;
+        }
+
+        if (endExclusive <= 0)
+            return "";
+
+        int startIndex;
+        string header;
+        string footer;
+        if (hasNativeSession)
+        {
+            // Native session already holds everything up to this agent's last reply; only relay missed turns from other participants
+            var lastOwnIdx = -1;
+            for (var i = endExclusive - 1; i >= 0; i--)
+            {
+                if (history[i].SenderRole.Equals("agent", StringComparison.OrdinalIgnoreCase) &&
+                    history[i].SenderHandle.Equals(context.Agent.Handle, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastOwnIdx = i;
+                    break;
+                }
+            }
+
+            if (lastOwnIdx < 0 || lastOwnIdx >= endExclusive - 1)
+                return "";
+
+            startIndex = Math.Max(lastOwnIdx + 1, endExclusive - MaxHistoryMessages);
+            header = "[Recent Conversation Updates]";
+            footer = "[End Recent Conversation Updates]";
+        }
+        else
+        {
+            startIndex = Math.Max(0, endExclusive - MaxHistoryMessages);
+            header = "[Conversation History]";
+            footer = "[End Conversation History]";
+        }
+
+        var entries = new List<string>();
+        var totalChars = 0;
+        for (var i = endExclusive - 1; i >= startIndex; i--)
+        {
+            var msg = history[i];
+            var speaker = msg.SenderRole.Equals("user", StringComparison.OrdinalIgnoreCase)
+                ? "User"
+                : $"@{msg.SenderHandle}";
+            var body = FormatHistoryMessageContent(msg.Content);
+            if (body.Length == 0) continue;
+
+            var entry = $"{speaker}: {body}";
+            if (entries.Count > 0 && totalChars + entry.Length > MaxHistoryChars)
+                break;
+
+            entries.Add(entry);
+            totalChars += entry.Length;
+        }
+
+        if (entries.Count == 0)
+            return "";
+
+        entries.Reverse();
+        var sb = new StringBuilder();
+        sb.AppendLine(header);
+        foreach (var entry in entries)
+            sb.AppendLine(entry);
+        sb.Append(footer);
+        return sb.ToString();
+    }
+
+    private static string FormatHistoryMessageContent(string content)
+    {
+        var trimmed = content.Trim();
+        if (trimmed.Length <= MaxSingleMessageChars)
+            return trimmed;
+
+        // Preserve any attached image paths block at the end when truncating long messages
+        const string attachMarker = "[Attached images - inspect using read_file]:";
+        var markerIdx = trimmed.IndexOf(attachMarker, StringComparison.Ordinal);
+        if (markerIdx >= 0)
+        {
+            var attachBlock = trimmed[markerIdx..];
+            var remainingBudget = Math.Max(200, MaxSingleMessageChars - attachBlock.Length - 20);
+            var prefix = trimmed[..Math.Min(markerIdx, remainingBudget)].TrimEnd();
+            return $"{prefix}… [truncated]\n{attachBlock}";
+        }
+
+        return trimmed[..(MaxSingleMessageChars - 14)].TrimEnd() + "… [truncated]";
     }
 
     public sealed record StreamJsonParseResult(
         IReadOnlyList<AgentEvent> Events,
         bool EmittedText,
         long InputTokens,
-        long OutputTokens);
+        long OutputTokens,
+        string? SessionId = null);
 
     public static StreamJsonParseResult ParseStreamJsonLine(
         string rawLine,
@@ -288,6 +438,17 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
                 : root;
             var resObj = root.TryGetProperty("result", out var ro) && ro.ValueKind == JsonValueKind.Object ? ro : root;
             var stepType = GetStringProp(step, "step_type") ?? "";
+            var sessionId = GetStringProp(root, "conversation_id")
+                ?? GetStringProp(root, "conversationId")
+                ?? GetStringProp(root, "session_id")
+                ?? GetStringProp(root, "sessionId")
+                ?? GetStringProp(root, "sessionID")
+                ?? GetStringProp(step, "conversation_id")
+                ?? GetStringProp(step, "conversationId")
+                ?? GetStringProp(step, "session_id")
+                ?? GetStringProp(resObj, "conversation_id")
+                ?? GetStringProp(resObj, "conversationId")
+                ?? GetStringProp(resObj, "session_id");
 
             // Streaming text delta (skip echoed user_input)
             if (!stepType.Equals("user_input", StringComparison.OrdinalIgnoreCase))
@@ -372,7 +533,7 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
                 }
             }
 
-            return new(events, emittedText, inTok, outTok);
+            return new(events, emittedText, inTok, outTok, sessionId);
         }
         catch (JsonException)
         {

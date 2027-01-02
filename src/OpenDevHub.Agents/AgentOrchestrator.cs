@@ -114,6 +114,18 @@ public sealed partial class AgentOrchestrator
                     if (evt.Kind == AgentEventKind.TextDelta && evt.Text is not null)
                         replyBuffer.Append(evt.Text);
 
+                    if (!string.IsNullOrWhiteSpace(evt.ExternalSessionId) &&
+                        !string.Equals(evt.ExternalSessionId, session.GetExternalSessionId(currentAgent.Handle), StringComparison.Ordinal))
+                    {
+                        var updatedExtId = await _store.UpdateExternalSessionIdAsync(
+                            sessionId,
+                            currentAgent.Handle,
+                            evt.ExternalSessionId,
+                            cancellationToken);
+                        if (updatedExtId is not null)
+                            session = session with { ExternalSessionId = updatedExtId };
+                    }
+
                     if (evt.Kind == AgentEventKind.Completed && !recordedUsage)
                     {
                         recordedUsage = true;

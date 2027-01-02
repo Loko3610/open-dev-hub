@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace OpenDevHub.Agents;
 
 public enum AgentDriverKind
@@ -51,7 +53,70 @@ public sealed record AgentSession(
     IReadOnlyList<string> ParticipantHandles,
     string? ExternalSessionId,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    public string? GetExternalSessionId(string agentHandle)
+    {
+        if (string.IsNullOrWhiteSpace(ExternalSessionId) || string.IsNullOrWhiteSpace(agentHandle))
+            return null;
+
+        var trimmed = ExternalSessionId.Trim();
+        var key = agentHandle.TrimStart('@').ToLowerInvariant();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                var map = JsonSerializer.Deserialize<Dictionary<string, string>>(trimmed);
+                if (map is not null)
+                {
+                    foreach (var (k, v) in map)
+                    {
+                        if (k.TrimStart('@').Equals(key, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(v))
+                            return v.Trim();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+            return null;
+        }
+
+        // Backwards-compatible fallback for a legacy single-agent raw session ID
+        return ParticipantHandles.Count == 1 &&
+               ParticipantHandles[0].TrimStart('@').Equals(key, StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : null;
+    }
+
+    public static string MergeExternalSessionId(string? existingRaw, string agentHandle, string externalSessionId)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(existingRaw) && existingRaw.TrimStart().StartsWith('{'))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(existingRaw);
+                if (parsed is not null)
+                {
+                    foreach (var (k, v) in parsed)
+                    {
+                        if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                            map[k.TrimStart('@').ToLowerInvariant()] = v.Trim();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Reset malformed JSON to a clean map
+            }
+        }
+
+        map[agentHandle.TrimStart('@').ToLowerInvariant()] = externalSessionId.Trim();
+        return JsonSerializer.Serialize(map);
+    }
+}
 
 public enum ProviderBillingMode
 {
@@ -109,7 +174,8 @@ public sealed record AgentEvent(
     string? ParentAgentHandle = null,
     long? InputTokens = null,
     long? OutputTokens = null,
-    decimal? EstimatedCostUsd = null);
+    decimal? EstimatedCostUsd = null,
+    string? ExternalSessionId = null);
 
 public sealed record ToolApprovalRequest(
     string AgentHandle,

@@ -208,6 +208,37 @@ public sealed partial class AgentStore
         return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
+    public async Task<string?> UpdateExternalSessionIdAsync(
+        string sessionId,
+        string agentHandle,
+        string externalSessionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentHandle) || string.IsNullOrWhiteSpace(externalSessionId))
+            return null;
+
+        await using var conn = await OpenAsync(cancellationToken);
+        string? existingRaw = null;
+        await using (var getCmd = conn.CreateCommand())
+        {
+            getCmd.CommandText = "SELECT ExternalSessionId FROM AgentSessions WHERE Id = $id;";
+            getCmd.Parameters.AddWithValue("$id", sessionId);
+            var scalar = await getCmd.ExecuteScalarAsync(cancellationToken);
+            if (scalar is null)
+                return null;
+            existingRaw = scalar is DBNull ? null : Convert.ToString(scalar);
+        }
+
+        var merged = AgentSession.MergeExternalSessionId(existingRaw, agentHandle, externalSessionId);
+
+        await using var updateCmd = conn.CreateCommand();
+        updateCmd.CommandText = "UPDATE AgentSessions SET ExternalSessionId = $ext WHERE Id = $id;";
+        updateCmd.Parameters.AddWithValue("$id", sessionId);
+        updateCmd.Parameters.AddWithValue("$ext", merged);
+        await updateCmd.ExecuteNonQueryAsync(cancellationToken);
+        return merged;
+    }
+
     public static bool IsDefaultSessionTitle(string? title)
     {
         if (string.IsNullOrWhiteSpace(title)) return true;
