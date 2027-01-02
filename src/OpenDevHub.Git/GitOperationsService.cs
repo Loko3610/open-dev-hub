@@ -145,6 +145,42 @@ public sealed class GitOperationsService
         return res.Succeeded && !string.IsNullOrWhiteSpace(res.StdOut) ? res.StdOut.Trim() : null;
     }
 
+    /// <summary>
+    /// Extracts the real remote owner and repository name from HTTPS or SSH git remote URLs.
+    /// </summary>
+    public static bool TryParseRemoteOwnerRepo(string? remoteUrl, out string owner, out string repo)
+    {
+        owner = "";
+        repo = "";
+        if (string.IsNullOrWhiteSpace(remoteUrl)) return false;
+
+        var trimmed = remoteUrl.Trim();
+        string path;
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.AbsolutePath))
+        {
+            path = uri.AbsolutePath.Trim('/');
+        }
+        else if (trimmed.Contains(':') && trimmed.Contains('@'))
+        {
+            // SCP-style SSH URL: git@github.com:Owner/Repo.git
+            path = trimmed[(trimmed.IndexOf(':') + 1)..].Trim('/');
+        }
+        else
+        {
+            return false;
+        }
+
+        if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+            path = path[..^4];
+
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return false;
+
+        repo = parts[^1];
+        owner = string.Join('/', parts[..^1]);
+        return owner.Length > 0 && repo.Length > 0;
+    }
+
     private static Dictionary<string, string> BuildAuthEnv(string? accessToken, string? tokenUsername) =>
         string.IsNullOrEmpty(accessToken)
             ? new Dictionary<string, string> { ["GIT_TERMINAL_PROMPT"] = "0" }

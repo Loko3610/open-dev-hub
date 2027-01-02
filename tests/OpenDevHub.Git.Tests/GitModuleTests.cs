@@ -183,6 +183,24 @@ public sealed class GitModuleTests : IDisposable
         Assert.True(detected.HasEnvExample);
     }
 
+    [Fact]
+    public void GitOperationsService_ParsesHttpsAndSshRemoteOwnerRepo()
+    {
+        Assert.True(GitOperationsService.TryParseRemoteOwnerRepo("https://github.com/Loko3610/open-dev-hub.git", out var o1, out var r1));
+        Assert.Equal("Loko3610", o1);
+        Assert.Equal("open-dev-hub", r1);
+
+        Assert.True(GitOperationsService.TryParseRemoteOwnerRepo("git@github.com:Loko3610/open-dev-hub.git", out var o2, out var r2));
+        Assert.Equal("Loko3610", o2);
+        Assert.Equal("open-dev-hub", r2);
+
+        Assert.True(GitOperationsService.TryParseRemoteOwnerRepo("https://gitlab.com/org/sub/service", out var o3, out var r3));
+        Assert.Equal("org/sub", o3);
+        Assert.Equal("service", r3);
+
+        Assert.False(GitOperationsService.TryParseRemoteOwnerRepo("not-a-remote", out _, out _));
+    }
+
     private static void RunProcess(string file, string[] args, string cwd)
     {
         var psi = new ProcessStartInfo { FileName = file, WorkingDirectory = cwd, UseShellExecute = false };

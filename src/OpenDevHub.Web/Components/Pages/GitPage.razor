@@ -432,7 +432,8 @@
 
         try
         {
-            var req = new CreatePullRequestRequest(ws.Owner, ws.Name, _prTitle.Trim(), _status.Branch, _prTargetBranch.Trim(), _prBody, _prDraft);
+            var (owner, repo) = await ResolveRemoteOwnerRepoAsync(ws);
+            var req = new CreatePullRequestRequest(owner, repo, _prTitle.Trim(), _status.Branch, _prTargetBranch.Trim(), _prBody, _prDraft);
             var created = ws.Provider == GitProviderKind.GitLab
                 ? await GitLab.CreatePullRequestAsync(token, req, ws.ProviderBaseUrl)
                 : await GitHub.CreatePullRequestAsync(token, req, ws.ProviderBaseUrl);
@@ -455,9 +456,21 @@
         var token = await GetProviderTokenAsync(ws.Provider);
         if (string.IsNullOrEmpty(token)) return;
 
+        var (owner, repo) = await ResolveRemoteOwnerRepoAsync(ws);
         _pullRequests = ws.Provider == GitProviderKind.GitLab
-            ? await GitLab.ListPullRequestsAsync(token, ws.Owner, ws.Name, baseUrl: ws.ProviderBaseUrl)
-            : await GitHub.ListPullRequestsAsync(token, ws.Owner, ws.Name, baseUrl: ws.ProviderBaseUrl);
+            ? await GitLab.ListPullRequestsAsync(token, owner, repo, baseUrl: ws.ProviderBaseUrl)
+            : await GitHub.ListPullRequestsAsync(token, owner, repo, baseUrl: ws.ProviderBaseUrl);
+    }
+
+    private async Task<(string Owner, string Repo)> ResolveRemoteOwnerRepoAsync(WorkspaceRecord ws)
+    {
+        var url = !string.IsNullOrWhiteSpace(ws.RemoteUrl)
+            ? ws.RemoteUrl
+            : await GitOps.TryGetOriginUrlAsync(ws.LocalPath);
+
+        return GitOperationsService.TryParseRemoteOwnerRepo(url, out var owner, out var repo)
+            ? (owner, repo)
+            : (ws.Owner, ws.Name);
     }
 
     private async Task<string?> GetProviderTokenAsync(GitProviderKind kind)
