@@ -510,8 +510,26 @@
         _secrets = await Vault.ListMetadataAsync();
         _workspaces = await Workspaces.ListAsync();
 
-        _aiCliStatuses = await EnvManager.GetStatusesByCategoryAsync(ModuleCategory.AiTool, checkForUpdates: false);
-        _envStatuses = await EnvManager.GetAllStatusesAsync(checkForUpdates: false);
+        // Seed module cards immediately so the Environments & AI CLI tabs never appear blank while probing
+        _envStatuses = EnvManager.GetModules()
+            .Select(m => new EnvironmentModuleStatus(m, IsInstalled: false, InstalledVersion: null))
+            .ToList();
+        _aiCliStatuses = _envStatuses.Where(s => s.Module.Category == ModuleCategory.AiTool).ToList();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var all = await EnvManager.GetAllStatusesAsync(checkForUpdates: false);
+                await InvokeAsync(() =>
+                {
+                    _envStatuses = all;
+                    _aiCliStatuses = all.Where(s => s.Module.Category == ModuleCategory.AiTool).ToList();
+                    StateHasChanged();
+                });
+            }
+            catch { /* best-effort environment probe */ }
+        });
 
         _ = Task.Run(async () =>
         {

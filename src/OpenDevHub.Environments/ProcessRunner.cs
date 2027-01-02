@@ -29,14 +29,22 @@ public sealed class BashProcessRunner : IProcessRunner
         using var process = CreateBashProcess(script, environment);
         process.Start();
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
 
-        return new ProcessCaptureResult(
-            process.ExitCode,
-            (await stdoutTask).Trim(),
-            (await stderrTask).Trim());
+            return new ProcessCaptureResult(
+                process.ExitCode,
+                (await stdoutTask).Trim(),
+                (await stderrTask).Trim());
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* best-effort */ }
+            throw;
+        }
     }
 
     public async IAsyncEnumerable<ModuleRunEvent> StreamBashAsync(

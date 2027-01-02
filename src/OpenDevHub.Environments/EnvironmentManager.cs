@@ -31,7 +31,10 @@ public sealed partial class EnvironmentManager
         var module = RequireModule(moduleId);
         try
         {
-            var result = await _runner.RunBashCaptureAsync(module.DetectCommand, cancellationToken: cancellationToken);
+            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            probeCts.CancelAfter(TimeSpan.FromSeconds(5));
+
+            var result = await _runner.RunBashCaptureAsync(module.DetectCommand, cancellationToken: probeCts.Token);
             var installed = result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StdOut);
             var installedVer = installed ? result.StdOut : null;
 
@@ -40,7 +43,9 @@ public sealed partial class EnvironmentManager
 
             if (checkForUpdate && !string.IsNullOrWhiteSpace(module.LatestVersionCommand))
             {
-                var latestRes = await _runner.RunBashCaptureAsync(module.LatestVersionCommand, cancellationToken: cancellationToken);
+                using var latestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                latestCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var latestRes = await _runner.RunBashCaptureAsync(module.LatestVersionCommand, cancellationToken: latestCts.Token);
                 if (latestRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(latestRes.StdOut))
                 {
                     latestVer = latestRes.StdOut;
