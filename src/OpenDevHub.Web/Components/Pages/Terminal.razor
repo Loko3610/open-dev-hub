@@ -4,13 +4,20 @@
 @inject IJSRuntime JS
 @inject HubSessionState SessionState
 
-<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017; position:relative;">
+    <div class="odh-drawer-backdrop @(_mobileSidebarOpen ? "open" : "")"
+         @onclick="@(() => _mobileSidebarOpen = false)"></div>
+
     <!-- Left Sidebar: Terminal Tabs + Quick Commands (matches Chat, Git & Settings) -->
-    <aside class="odh-sidebar" style="width:236px;">
-        <button type="button" class="odh-new-btn" @onclick="AddTabAsync">
-            <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
-            <span>New Terminal Tab</span>
-        </button>
+    <aside class="odh-sidebar odh-drawer-panel @(_mobileSidebarOpen ? "mobile-open" : "")" style="width:236px;">
+        <div style="display:flex; align-items:center; gap:6px;">
+            <button type="button" class="odh-new-btn" style="flex:1;" @onclick="AddTabAsync">
+                <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
+                <span>New Terminal Tab</span>
+            </button>
+            <button type="button" class="odh-drawer-close-btn" title="Close terminal tabs" aria-label="Close terminal tabs"
+                    @onclick="@(() => _mobileSidebarOpen = false)">×</button>
+        </div>
 
         <div style="flex:1; overflow-y:auto; margin-top:12px; display:flex; flex-direction:column; gap:4px;">
             <div style="padding:2px 6px 4px; font-size:11px; color:#5c6e84; font-weight:600; text-transform:uppercase; letter-spacing:0.06em;">
@@ -53,9 +60,15 @@
     <!-- Right Recessed Slate-Midnight Canvas: Tiled Split Panes -->
     <section class="odh-canvas-frame">
         <!-- Top Toolbar -->
-        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
-            <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8a9bb0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
-                <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:15px; color:#10b981;" />
+        <div class="odh-page-toolbar">
+            <button type="button" class="odh-mobile-pill-btn odh-mobile-only @(_mobileSidebarOpen ? "active" : "")"
+                    @onclick="@(() => _mobileSidebarOpen = !_mobileSidebarOpen)">
+                <MudIcon Icon="@Icons.Material.Outlined.Terminal" Size="Size.Small" Style="font-size:15px;" />
+                <span>Tabs (@_tabs.Count)</span>
+            </button>
+
+            <span class="odh-hide-xs" style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8a9bb0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px;">
+                <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:15px; color:#10b981; flex-shrink:0;" />
                 @(SessionState.ActiveWorkspace?.LocalPath ?? "~/workspaces")
             </span>
 
@@ -64,15 +77,15 @@
             <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; color:#6ee7b7; border-color:rgba(16,185,129,0.35);"
                     title="Split focused pane side-by-side" @onclick="@(() => SplitFocusedAsync(SplitDirection.Row))">
                 <MudIcon Icon="@Icons.Material.Outlined.ViewColumn" Size="Size.Small" Style="font-size:15px;" />
-                <span>Split Right</span>
+                <span class="odh-hide-xs">Split Right</span>
             </button>
             <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; color:#6ee7b7; border-color:rgba(16,185,129,0.35);"
                     title="Split focused pane top-and-bottom" @onclick="@(() => SplitFocusedAsync(SplitDirection.Column))">
                 <MudIcon Icon="@Icons.Material.Outlined.ViewStream" Size="Size.Small" Style="font-size:15px;" />
-                <span>Split Down</span>
+                <span class="odh-hide-xs">Split Down</span>
             </button>
 
-            <span style="width:1px; height:18px; background:#202d3f; margin:0 2px;"></span>
+            <span class="odh-hide-xs" style="width:1px; height:18px; background:#202d3f; margin:0 2px;"></span>
 
             <button type="button" class="odh-inline-select" @onclick="@(() => SendToFocusedAsync("\u0003"))">Ctrl+C</button>
             <button type="button" class="odh-inline-select" @onclick="@(() => SendToFocusedAsync("\t"))">Tab</button>
@@ -124,6 +137,7 @@
     private bool _needsMount;
     private bool _needsFit;
     private bool _wasActive = true;
+    private bool _mobileSidebarOpen;
 
     protected override void OnInitialized()
     {
@@ -264,6 +278,7 @@
 
     private Task AddTabAsync()
     {
+        _mobileSidebarOpen = false;
         var tab = CreateTab();
         _tabs.Add(tab);
         _activeTab = tab;
@@ -273,6 +288,7 @@
 
     private Task SwitchTabAsync(TerminalTab tab)
     {
+        _mobileSidebarOpen = false;
         if (tab.Id == _activeTab.Id) return Task.CompletedTask;
         _activeTab = tab;
         _needsFit = true;
@@ -369,8 +385,11 @@
         }
     }
 
-    private Task SendToFocusedAsync(string text) =>
-        JS.InvokeVoidAsync("openDevHubTerm.send", text, PaneElementId(_activeTab.FocusedPaneId)).AsTask();
+    private Task SendToFocusedAsync(string text)
+    {
+        _mobileSidebarOpen = false;
+        return JS.InvokeVoidAsync("openDevHubTerm.send", text, PaneElementId(_activeTab.FocusedPaneId)).AsTask();
+    }
 
     private Task ClearFocusedAsync() =>
         JS.InvokeVoidAsync("openDevHubTerm.clear", PaneElementId(_activeTab.FocusedPaneId)).AsTask();

@@ -15,14 +15,14 @@
 @inject HubSessionState SessionState
 @inject IJSRuntime JS
 
-<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
-    <!-- Left Settings Navigation Sidebar (matches Chat.razor left sidebar) -->
-    <aside class="odh-sidebar">
-        <div style="padding:4px 8px 10px; font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
+<div class="odh-settings-layout">
+    <!-- Left Settings Navigation Sidebar (becomes top pill strip on mobile) -->
+    <aside class="odh-sidebar odh-settings-sidebar">
+        <div class="odh-settings-sidebar-header" style="padding:4px 8px 10px; font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
             Settings
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:4px; flex:1;">
+        <div class="odh-settings-nav-list" style="display:flex; flex-direction:column; gap:4px; flex:1;">
             <div class="odh-session-row @(_activeTab == "agents" ? "active" : "")" @onclick="@(() => _activeTab = "agents")">
                 <span style="display:inline-flex; align-items:center; gap:8px;">
                     <MudIcon Icon="@Icons.Material.Outlined.SmartToy" Size="Size.Small" Style="font-size:16px;" />
@@ -56,7 +56,7 @@
         </div>
 
         <!-- Hub Version & Self-Update Card pinned at bottom -->
-        <div style="border-top:1px solid #202d3f; padding-top:10px; display:flex; flex-direction:column; gap:8px;">
+        <div class="odh-settings-sidebar-footer" style="border-top:1px solid #202d3f; padding-top:10px; display:flex; flex-direction:column; gap:8px;">
             <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:#8a9bb0; padding:0 4px;">
                 <span>Open Dev Hub</span>
                 <span style="font-family:monospace; color:#6ee7b7;">@_currentHubVersion</span>
@@ -78,8 +78,22 @@
     </aside>
 
     <!-- Right Recessed Slate-Midnight Canvas (matches Chat.razor canvas) -->
-    <section class="odh-canvas-frame" style="overflow-y:auto; padding:22px 26px;">
+    <section class="odh-canvas-frame odh-settings-canvas">
         <div style="width:100%; max-width:960px; margin:0 auto; display:flex; flex-direction:column; gap:18px;">
+            <div class="odh-settings-mobile-version" style="display:none; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; border-radius:10px; background:#0a0f16; border:1px solid #202d3f; font-size:12px;">
+                <span style="color:#8a9bb0;">Open Dev Hub <span style="font-family:monospace; color:#6ee7b7;">@_currentHubVersion</span></span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                    @if (_hubUpdate is { UpdateAvailable: true })
+                    {
+                        <button class="odh-send-pill" style="padding:4px 10px; font-size:12px;" disabled="@_isUpdatingHub" @onclick="ApplyHubUpdateAsync">
+                            @(_isUpdatingHub ? "Updating…" : $"Update to {_hubUpdate.LatestVersion}")
+                        </button>
+                    }
+                    <button class="odh-inline-select" style="padding:4px 10px; font-size:12px;" disabled="@_isCheckingHubUpdate" @onclick="CheckHubUpdateAsync">
+                        @(_isCheckingHubUpdate ? "Checking…" : "Check Updates")
+                    </button>
+                </div>
+            </div>
             @if (!string.IsNullOrEmpty(_statusMessage))
             {
                 <div style="padding:10px 14px; border-radius:9px; font-size:13px; border:1px solid @(_statusIsError ? "rgba(239,68,68,0.45)" : "rgba(16,185,129,0.4)"); background:@(_statusIsError ? "rgba(239,68,68,0.1)" : "rgba(16,185,129,0.1)"); color:@(_statusIsError ? "#fca5a5" : "#6ee7b7");">
@@ -101,7 +115,7 @@
                         </button>
                     </div>
 
-                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:10px;">
                         @foreach (var cli in _aiCliStatuses)
                         {
                             <div style="background:#0a0f16; border:1px solid #202d3f; border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;">
@@ -248,7 +262,7 @@
                 <!-- Configured Agents List -->
                 @if (_profiles.Count > 0)
                 {
-                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:10px;">
                         @foreach (var p in _profiles)
                         {
                             <div class="odh-agent-card" style="padding:13px;">
@@ -275,7 +289,7 @@
             }
             else if (_activeTab == "credentials")
             {
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:14px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap:14px;">
                     <div class="odh-agent-card" style="padding:16px; gap:10px;">
                         <div style="font-size:15px; font-weight:600; color:#eef3f8;">Git OAuth Device Flow</div>
                         <div style="font-size:12px; color:#8a9bb0;">Connect GitHub or GitLab without manually creating Personal Access Tokens.</div>
@@ -340,7 +354,7 @@
                     <button class="odh-inline-select" style="padding:6px 11px;" @onclick="RefreshEnvironmentsAsync">Refresh Status</button>
                 </div>
 
-                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:10px;">
                     @foreach (var status in _envStatuses)
                     {
                         <div class="odh-agent-card" style="padding:13px;">
@@ -565,7 +579,7 @@
                     </MudGrid>
                 </div>
 
-                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:10px;">
                     @foreach (var ws in _workspaces)
                     {
                         <div class="odh-agent-card" style="padding:13px;">

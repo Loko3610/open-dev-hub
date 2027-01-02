@@ -3,6 +3,6 @@
   "short_name": "DevHub",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#12141a",
-  "theme_color": "#7c6df2"
+  "background_color": "#0b1017",
+  "theme_color": "#0b1017"
 }

@@ -13,15 +13,22 @@
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 
-<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017; position:relative;">
+    <div class="odh-drawer-backdrop @(_mobileSessionsOpen || _mobileAgentsOpen ? "open" : "")"
+         @onclick="CloseMobileDrawers"></div>
+
     <!-- Left Sidebar: + New Conversation, Grouped Sessions, Instant Usage, Bottom Settings -->
     @if (_showSessionsPanel)
     {
-        <aside id="odh-sessions-sidebar" class="odh-sidebar odh-sessions-sidebar">
-            <button class="odh-new-btn" @onclick="@(() => CreateAndOpenSessionAsync(_activeWorkspace?.Id ?? GeneralWorkspaceId, _activeWorkspace))">
-                <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
-                <span>New Conversation</span>
-            </button>
+        <aside id="odh-sessions-sidebar" class="odh-sidebar odh-sessions-sidebar odh-drawer-panel @(_mobileSessionsOpen ? "mobile-open" : "")">
+            <div style="display:flex; align-items:center; gap:6px;">
+                <button class="odh-new-btn" style="flex:1;" @onclick="@(() => CreateAndOpenSessionAsync(_activeWorkspace?.Id ?? GeneralWorkspaceId, _activeWorkspace))">
+                    <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
+                    <span>New Conversation</span>
+                </button>
+                <button type="button" class="odh-drawer-close-btn" title="Close sessions" aria-label="Close sessions"
+                        @onclick="@(() => _mobileSessionsOpen = false)">×</button>
+            </div>
 
             <div style="flex:1; min-width:0; overflow-y:auto; overflow-x:hidden; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
                 <!-- General (No Folder) -->
@@ -168,6 +175,25 @@
     <!-- Center Recessed Pure-Obsidian Canvas (splits left/right when session console tabs are open) -->
     <section class="odh-canvas-frame @(HasOpenConsole ? "odh-canvas-split" : "")">
         <div class="odh-chat-pane">
+        <!-- Mobile Sub-Toolbar (hidden on desktop) -->
+        <div class="odh-mobile-bar">
+            <button type="button" class="odh-mobile-pill-btn @(_mobileSessionsOpen ? "active" : "")"
+                    @onclick="ToggleMobileSessions">
+                <MudIcon Icon="@Icons.Material.Outlined.Forum" Size="Size.Small" Style="font-size:15px;" />
+                <span>Sessions</span>
+            </button>
+
+            <span class="odh-mobile-bar-title" title="@(_session?.Title ?? "New Conversation")">
+                @(_session?.Title ?? "New Conversation")
+            </span>
+
+            <button type="button" class="odh-mobile-pill-btn @(_mobileAgentsOpen ? "active" : "")"
+                    @onclick="ToggleMobileAgents">
+                <span style="width:7px; height:7px; border-radius:50%; background:@(IsCurrentRunning ? "#10b981" : "#5c6e84");"></span>
+                <span>Agents</span>
+            </button>
+        </div>
+
         @if (CurrentTimeline.Count == 0)
         {
             <!-- Clean Workspace-First Empty State -->
@@ -213,7 +239,7 @@
             }
 
             <!-- Clean Conversation Thread -->
-            <div id="odh-chat-scroll" style="flex:1; min-height:0; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
+            <div id="odh-chat-scroll" class="odh-chat-scroll">
                 <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
                     @foreach (var entry in ChatTimelineGrouper.Group(VisibleTimeline, runningTerminalIds: RunningTerminalIds))
                     {
@@ -306,7 +332,7 @@
                             else if (item.AgentHandle == "user")
                             {
                                 var (userText, userImgUrls) = SplitUserMessageImages(item.Text);
-                                <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; display:flex; flex-direction:column; gap:8px;">
+                                <div class="odh-user-bubble">
                                     @if (userImgUrls.Count > 0)
                                     {
                                         <div style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -427,7 +453,7 @@
         }
 
         <!-- 2-Tier Floating Composer Dock with Expanding Top Activity Tray -->
-        <div style="padding:0 16px;">
+        <div class="odh-composer-wrap">
             <div class="odh-composer-dock">
                 <div class="odh-activity-tray @(IsCurrentRunning ? "open" : "")" aria-live="polite" aria-hidden="@(!IsCurrentRunning)">
                     <div class="odh-activity-tray-clip">
@@ -452,7 +478,7 @@
                 <div class="odh-composer-outer">
                 <!-- Top Context Row: Host · Project · Checkout · Mode -->
                 <div class="odh-context-bar">
-                    <span style="display:inline-flex;align-items:center;gap:5px;">
+                    <span class="odh-hide-xs" style="display:inline-flex;align-items:center;gap:5px;">
                         <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" Style="font-size:14px;" />
                         Proxmox VM
                     </span>
@@ -565,7 +591,7 @@
                             <option value="ro">Read-Only</option>
                         </select>
 
-                        <label class="odh-enter-toggle" title="When checked, pressing Enter sends the message (Shift+Enter adds a new line)">
+                        <label class="odh-enter-toggle odh-hide-xs" title="When checked, pressing Enter sends the message (Shift+Enter adds a new line)">
                             <input type="checkbox" @bind="_enterSends" />
                             <span>Enter sends</span>
                         </label>
@@ -665,7 +691,7 @@
     <!-- Right-Side Running Agents & Subagents Sidebar (kept as requested) -->
     @if (_showActivityPanel)
     {
-        <aside class="odh-right-panel">
+        <aside class="odh-right-panel odh-drawer-panel @(_mobileAgentsOpen ? "mobile-open" : "")">
             <div style="padding:11px 14px; border-bottom:1px solid #1e1e24; display:flex; align-items:center; justify-content:space-between; gap:6px;">
                 <span style="font-size:12.5px; font-weight:600; color:#e6e6ec;">Running Agents</span>
                 <div style="display:flex; align-items:center; gap:8px;">
@@ -675,6 +701,8 @@
                                 @onclick="ClearFocusedAgent">Main</button>
                     }
                     <span style="font-size:11px; color:@(IsCurrentRunning ? "#2dd4bf" : "#5e5e69");">● @(IsCurrentRunning ? "Active" : "Idle")</span>
+                    <button type="button" class="odh-drawer-close-btn" title="Close agents panel" aria-label="Close agents panel"
+                            @onclick="@(() => _mobileAgentsOpen = false)">×</button>
                 </div>
             </div>
 
@@ -751,6 +779,8 @@
 
     private bool _showSessionsPanel = true;
     private bool _showActivityPanel = true;
+    private bool _mobileSessionsOpen;
+    private bool _mobileAgentsOpen;
     private string _selectedAgentHandle = "";
     private string _selectedModel = "";
     private string _selectedReasoning = "Medium";
@@ -1370,8 +1400,28 @@
         }
     }
 
+    private void ToggleMobileSessions()
+    {
+        _mobileAgentsOpen = false;
+        _mobileSessionsOpen = !_mobileSessionsOpen;
+    }
+
+    private void ToggleMobileAgents()
+    {
+        _mobileSessionsOpen = false;
+        _showActivityPanel = true;
+        _mobileAgentsOpen = !_mobileAgentsOpen;
+    }
+
+    private void CloseMobileDrawers()
+    {
+        _mobileSessionsOpen = false;
+        _mobileAgentsOpen = false;
+    }
+
     private async Task OpenSessionAsync(AgentSession session, WorkspaceRecord? ws)
     {
+        _mobileSessionsOpen = false;
         _session = session;
         _activeWorkspace = ws;
         if (ws is not null) SessionState.SetActiveWorkspace(ws);

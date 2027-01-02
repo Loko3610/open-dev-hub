@@ -7,7 +7,9 @@
 @inject GitLabProviderClient GitLab
 @inject ISecretStore Secrets
 
-<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017; position:relative;">
+    <div class="odh-drawer-backdrop @(_mobileChangesOpen ? "open" : "")"
+         @onclick="@(() => _mobileChangesOpen = false)"></div>
     @if (SessionState.ActiveWorkspace is null)
     {
         <section class="odh-canvas-frame" style="margin:6px 8px 8px; align-items:center; justify-content:center; padding:24px;">
@@ -27,20 +29,24 @@
     else
     {
         <!-- Left Sidebar: Commit Box + Staged & Unstaged Files (matches Chat & Settings sidebar) -->
-        <aside class="odh-sidebar" style="width:300px;">
-            <div style="display:flex; align-items:center; justify-content:space-between; padding:2px 4px 8px;">
+        <aside class="odh-sidebar odh-drawer-panel @(_mobileChangesOpen ? "mobile-open" : "")" style="width:300px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 8px;">
                 <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
                     Source Control
                 </span>
-                @if (_workspaces.Count > 1)
-                {
-                    <select class="odh-inline-select" style="max-width:155px;" value="@SessionState.ActiveWorkspace.Id" @onchange="OnWorkspaceChanged" title="Switch Workspace">
-                        @foreach (var w in _workspaces)
-                        {
-                            <option value="@w.Id">@w.Name</option>
-                        }
-                    </select>
-                }
+                <div style="display:inline-flex; align-items:center; gap:6px;">
+                    @if (_workspaces.Count > 1)
+                    {
+                        <select class="odh-inline-select" style="max-width:155px;" value="@SessionState.ActiveWorkspace.Id" @onchange="OnWorkspaceChanged" title="Switch Workspace">
+                            @foreach (var w in _workspaces)
+                            {
+                                <option value="@w.Id">@w.Name</option>
+                            }
+                        </select>
+                    }
+                    <button type="button" class="odh-drawer-close-btn" title="Close source control" aria-label="Close source control"
+                            @onclick="@(() => _mobileChangesOpen = false)">×</button>
+                </div>
             </div>
 
             <!-- Commit Box (VS Code Style, Slate-Midnight Composer Surface) -->
@@ -121,9 +127,15 @@
         <!-- Right Recessed Slate-Midnight Canvas: Toolbar, New PR Form, Colorized Diff, Open PRs -->
         <section class="odh-canvas-frame">
             <!-- Top Toolbar -->
-            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 16px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
-                <span style="display:inline-flex; align-items:center; gap:6px; font-size:13.5px; font-weight:600; color:#eef3f8;">
-                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:16px; color:#10b981;" />
+            <div class="odh-page-toolbar" style="padding:10px 14px;">
+                <button type="button" class="odh-mobile-pill-btn odh-mobile-only @(_mobileChangesOpen ? "active" : "")"
+                        @onclick="@(() => _mobileChangesOpen = !_mobileChangesOpen)">
+                    <MudIcon Icon="@Icons.Material.Outlined.Difference" Size="Size.Small" Style="font-size:15px;" />
+                    <span>Changes (@(StagedFiles.Count + UnstagedFiles.Count))</span>
+                </button>
+
+                <span style="display:inline-flex; align-items:center; gap:6px; font-size:13.5px; font-weight:600; color:#eef3f8; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:16px; color:#10b981; flex-shrink:0;" />
                     @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
                 </span>
 
@@ -256,6 +268,7 @@
 
     private bool _wasActive = true;
     private bool _initialized;
+    private bool _mobileChangesOpen;
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private GitRepoStatus? _status;
     private IReadOnlyList<string> _branches = [];
@@ -333,6 +346,7 @@
     {
         var ws = SessionState.ActiveWorkspace;
         if (ws is null) return;
+        _mobileChangesOpen = false;
         _selectedFile = path;
         _selectedStaged = staged;
         _diffText = await GitOps.GetDiffAsync(ws.LocalPath, staged, path);

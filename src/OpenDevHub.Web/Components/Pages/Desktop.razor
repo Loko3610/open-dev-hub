@@ -3,7 +3,7 @@
 @inject EnvironmentManager EnvManager
 @inject KasmVncService KasmVnc
 
-<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-2 pa-sm-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
     <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-3" Style="flex:1; display:flex; flex-direction:column;">
         <MudTabPanel Text="KasmVNC Desktop (/vnc/)" Icon="@Icons.Material.Filled.DesktopWindows">
             <div style="display:flex; flex-direction:column; gap:10px; height:100%;">
@@ -28,7 +28,7 @@
                         <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8a9bb0;">
                             <span>Resolution</span>
                             <select class="odh-inline-select"
-                                    style="min-width:175px; padding:5px 9px; font-size:12px;"
+                                    style="min-width:0; max-width:100%; padding:5px 9px; font-size:12px;"
                                     value="@_selectedResolution"
                                     disabled="@(_isBusy || !_kasmStatus.IsInstalled)"
                                     @onchange="OnResolutionChangedAsync">

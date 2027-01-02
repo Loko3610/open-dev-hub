@@ -10,34 +10,81 @@
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<div style="height:100vh; display:flex; flex-direction:column; background:#0b1017; color:#eef3f8; overflow:hidden;">
+<div class="odh-app-shell">
     <!-- Slim Slate-Midnight Top Bar -->
-    <header style="height:44px; flex-shrink:0; background:#0b1017; border-bottom:1px solid #202d3f; padding:0 14px; display:flex; align-items:center; gap:6px;">
-        <span style="font-weight:700; font-size:13.5px; letter-spacing:-0.01em; margin-right:10px; display:flex; align-items:center; gap:7px;">
+    <header class="odh-topbar">
+        <button type="button" class="odh-mobile-menu-btn"
+                aria-label="@(_mobileNavOpen ? "Close navigation menu" : "Open navigation menu")"
+                aria-expanded="@_mobileNavOpen"
+                @onclick="@(() => _mobileNavOpen = !_mobileNavOpen)">
+            <MudIcon Icon="@(_mobileNavOpen ? Icons.Material.Outlined.Close : Icons.Material.Outlined.Menu)" Size="Size.Small" Style="font-size:19px;" />
+        </button>
+
+        <span class="odh-brand">
             <span style="display:inline-grid; place-items:center; width:22px; height:22px; border-radius:6px; background:#10b981; color:#032217; font-size:11px; font-weight:800;">DH</span>
-            Open Dev Hub
+            <span class="odh-brand-text">Open Dev Hub</span>
         </span>
 
-        <NavLink href="/" Match="NavLinkMatch.All" class="odh-dev-tab">AI Chat</NavLink>
-        <NavLink href="/git" class="odh-dev-tab">Git &amp; PRs</NavLink>
-        <NavLink href="/terminal" class="odh-dev-tab">Terminal</NavLink>
-        <NavLink href="/editor" class="odh-dev-tab">Code Editor</NavLink>
-        <NavLink href="/desktop" class="odh-dev-tab">Desktop / Android</NavLink>
+        @if (_activeTab is { } currentTab)
+        {
+            <span class="odh-mobile-only" style="font-size:12px; color:#6ee7b7; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); padding:2px 8px; border-radius:999px; font-weight:600; white-space:nowrap;">
+                @TabLabel(currentTab)
+            </span>
+        }
 
-        <div style="flex:1;"></div>
+        <nav class="odh-desktop-nav" aria-label="Primary navigation">
+            <NavLink href="/" Match="NavLinkMatch.All" class="odh-dev-tab">AI Chat</NavLink>
+            <NavLink href="/git" class="odh-dev-tab">Git &amp; PRs</NavLink>
+            <NavLink href="/terminal" class="odh-dev-tab">Terminal</NavLink>
+            <NavLink href="/editor" class="odh-dev-tab">Code Editor</NavLink>
+            <NavLink href="/desktop" class="odh-dev-tab">Desktop / Android</NavLink>
+        </nav>
 
-        <NavLink href="/settings" class="odh-dev-tab" title="Settings" style="display:inline-flex;align-items:center;gap:5px;">
+        <div class="odh-topbar-spacer"></div>
+
+        <NavLink href="/settings" class="odh-dev-tab odh-desktop-settings-link" title="Settings" style="display:inline-flex;align-items:center;gap:5px;">
             <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:15px;" />
             <span>Settings</span>
         </NavLink>
 
-        <form method="post" action="/auth/lock" style="display:inline;">
+        <form method="post" action="/auth/lock" style="display:inline; flex-shrink:0;">
             <button type="submit" title="Lock Vault & Sign Out"
-                    style="background:transparent; border:1px solid #222229; color:#9e9ea9; border-radius:7px; padding:4px 9px; font-size:11.5px; cursor:pointer;">
+                    style="background:transparent; border:1px solid #222229; color:#9e9ea9; border-radius:7px; padding:4px 9px; font-size:11.5px; cursor:pointer; white-space:nowrap;">
                 <span style="color:@(Vault.IsUnlocked ? "#22c55e" : "#f59e0b");">●</span> @(Vault.IsUnlocked ? "Lock" : "Locked")
             </button>
         </form>
     </header>
+
+    @if (_mobileNavOpen)
+    {
+        <div class="odh-mobile-nav-backdrop" @onclick="CloseMobileNav"></div>
+        <nav class="odh-mobile-nav-drawer" aria-label="Mobile navigation">
+            <NavLink href="/" Match="NavLinkMatch.All" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.Chat" Size="Size.Small" Style="font-size:17px;" />
+                <span>AI Chat</span>
+            </NavLink>
+            <NavLink href="/git" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" Style="font-size:17px;" />
+                <span>Git &amp; PRs</span>
+            </NavLink>
+            <NavLink href="/terminal" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.Terminal" Size="Size.Small" Style="font-size:17px;" />
+                <span>Terminal</span>
+            </NavLink>
+            <NavLink href="/editor" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.Code" Size="Size.Small" Style="font-size:17px;" />
+                <span>Code Editor</span>
+            </NavLink>
+            <NavLink href="/desktop" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.DesktopWindows" Size="Size.Small" Style="font-size:17px;" />
+                <span>Desktop / Android</span>
+            </NavLink>
+            <NavLink href="/settings" class="odh-dev-tab" @onclick="CloseMobileNav">
+                <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:17px;" />
+                <span>Settings</span>
+            </NavLink>
+        </nav>
+    }
 
     <main style="flex:1; min-height:0; display:flex; overflow-y:auto; overflow-x:hidden;">
         <div style="flex:1; min-width:0; min-height:100%; display:flex; flex-direction:column;">
@@ -92,6 +139,7 @@
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private readonly HashSet<HubMainTab> _mountedTabs = [];
     private HubMainTab? _activeTab;
+    private bool _mobileNavOpen;
 
     private readonly MudTheme _theme = new()
     {
@@ -136,9 +184,23 @@
 
     private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
     {
+        _mobileNavOpen = false;
         SyncActiveTabFromUri();
         InvokeAsync(StateHasChanged);
     }
+
+    private void CloseMobileNav() => _mobileNavOpen = false;
+
+    private static string TabLabel(HubMainTab tab) => tab switch
+    {
+        HubMainTab.Chat => "AI Chat",
+        HubMainTab.Git => "Git & PRs",
+        HubMainTab.Terminal => "Terminal",
+        HubMainTab.Editor => "Editor",
+        HubMainTab.Desktop => "Desktop",
+        HubMainTab.Settings => "Settings",
+        _ => ""
+    };
 
     private void SyncActiveTabFromUri()
     {

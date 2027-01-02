@@ -6,7 +6,7 @@
 
 <MudThemeProvider IsDarkMode="true" />
 
-<div style="min-height:100vh; background:radial-gradient(ellipse at top, rgba(16,185,129,0.08), transparent 55%), #0b1017; display:flex; align-items:center; justify-content:center; padding:20px;">
+<div style="min-height:100vh; min-height:100dvh; background:radial-gradient(ellipse at top, rgba(16,185,129,0.08), transparent 55%), #0b1017; display:flex; align-items:center; justify-content:center; padding:20px;">
     <div style="width:100%; max-width:380px; background:#131b26; border:1px solid #202d3f; border-radius:14px; padding:28px;">
         <div style="width:36px; height:36px; border-radius:9px; background:#10b981; color:#032217; display:grid; place-items:center; font-weight:800; margin-bottom:14px;">DH</div>
         <h1 style="font-size:19px; font-weight:600; color:#eef3f8; margin:0 0 6px;">
@@ -24,7 +24,7 @@
         }
 
         <form method="post" action="/auth/login">
-            <input name="password" type="password" required placeholder="Master password"
+            <input name="password" type="password" required placeholder="Master password" class="odh-mobile-no-zoom"
                    style="width:100%; background:#070708; border:1px solid #26262f; color:#f2f2f5; border-radius:10px; padding:10px 12px; font-size:14px; outline:none; margin-bottom:12px;" />
 
             <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#8b8b96;cursor:pointer;margin-bottom:16px;">
