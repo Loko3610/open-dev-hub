@@ -49,6 +49,16 @@ public sealed partial class AgentOrchestrator
 
         await _store.AppendMessageAsync(sessionId, "user", "user", userPrompt, initialTarget.Handle, cancellationToken);
 
+        if (AgentStore.IsDefaultSessionTitle(session.Title))
+        {
+            var derivedTitle = AgentStore.DeriveSessionTitle(userPrompt);
+            if (!string.Equals(derivedTitle, session.Title, StringComparison.Ordinal))
+            {
+                await _store.UpdateSessionTitleAsync(sessionId, derivedTitle, cancellationToken);
+                session = session with { Title = derivedTitle };
+            }
+        }
+
         var wsLock = _workspaceLocks.GetOrAdd(Path.GetFullPath(workspacePath), _ => new SemaphoreSlim(1, 1));
         await wsLock.WaitAsync(cancellationToken);
 

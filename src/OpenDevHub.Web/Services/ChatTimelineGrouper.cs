@@ -15,7 +15,8 @@ public sealed record ChatTimelineEntry(
 
 /// <summary>
 /// Groups runs of more than <see cref="DefaultCollapseThreshold"/> consecutive tool call events
-/// into a single expandable/collapsible group while preserving plan step cards and other events.
+/// into a single expandable/collapsible group while preserving plan step cards (updating an
+/// agent's existing plan card in place within the same turn) and other events.
 /// </summary>
 public static class ChatTimelineGrouper
 {
@@ -28,6 +29,7 @@ public static class ChatTimelineGrouper
         var result = new List<ChatTimelineEntry>();
         var pendingTools = new List<AgentEvent>();
         var pendingStartIndex = 0;
+        var activePlanIndexByAgent = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var index = 0;
 
         void FlushPending()
@@ -48,7 +50,27 @@ public static class ChatTimelineGrouper
 
         foreach (var evt in events)
         {
-            if (IsCollapsibleToolEvent(evt))
+            if (string.Equals(evt.AgentHandle, "user", StringComparison.OrdinalIgnoreCase))
+            {
+                FlushPending();
+                activePlanIndexByAgent.Clear();
+                result.Add(new ChatTimelineEntry(index, evt, null));
+            }
+            else if (IsPlanStepsEvent(evt))
+            {
+                var agentKey = evt.AgentHandle ?? "";
+                if (activePlanIndexByAgent.TryGetValue(agentKey, out var existingIdx))
+                {
+                    result[existingIdx] = result[existingIdx] with { Event = evt };
+                }
+                else
+                {
+                    FlushPending();
+                    activePlanIndexByAgent[agentKey] = result.Count;
+                    result.Add(new ChatTimelineEntry(index, evt, null));
+                }
+            }
+            else if (IsCollapsibleToolEvent(evt))
             {
                 if (pendingTools.Count == 0)
                     pendingStartIndex = index;
@@ -66,9 +88,13 @@ public static class ChatTimelineGrouper
         return result;
     }
 
+    public static bool IsPlanStepsEvent(AgentEvent evt) =>
+        (evt.Kind == AgentEventKind.ToolCallStarted || evt.Kind == AgentEventKind.ToolCallCompleted) &&
+        TryParsePlanSteps(evt.ToolName, evt.ToolInput) is { Count: > 0 };
+
     public static bool IsCollapsibleToolEvent(AgentEvent evt) =>
         (evt.Kind == AgentEventKind.ToolCallStarted || evt.Kind == AgentEventKind.ToolCallCompleted) &&
-        TryParsePlanSteps(evt.ToolName, evt.ToolInput) is not { Count: > 0 };
+        !IsPlanStepsEvent(evt);
 
     public static IReadOnlyList<PlanStepItem>? TryParsePlanSteps(string? toolName, string? toolInput)
     {

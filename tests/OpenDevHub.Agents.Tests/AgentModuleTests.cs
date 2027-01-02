@@ -442,6 +442,61 @@ public sealed class AgentModuleTests : IDisposable
         Assert.Equal(320, r3.OutputTokens);
     }
 
+    [Fact]
+    public async Task AgentStore_DeleteSession_RemovesSessionAndMessages()
+    {
+        var dbPath = Path.Combine(_tempDir, "delete-session.db");
+        var store = new AgentStore(dbPath);
+
+        var s1 = await store.CreateSessionAsync("general", "First chat", ["coder"]);
+        var s2 = await store.CreateSessionAsync("general", "Second chat", ["coder"]);
+        await store.AppendMessageAsync(s1.Id, "user", "user", "Hello");
+        await store.AppendMessageAsync(s1.Id, "agent", "coder", "Hi!");
+
+        Assert.True(await store.DeleteSessionAsync(s1.Id));
+        Assert.False(await store.DeleteSessionAsync(s1.Id));
+
+        Assert.Null(await store.GetSessionAsync(s1.Id));
+        Assert.Empty(await store.GetMessagesAsync(s1.Id));
+        var remaining = await store.ListSessionsAsync();
+        Assert.Single(remaining);
+        Assert.Equal(s2.Id, remaining[0].Id);
+    }
+
+    [Fact]
+    public async Task AgentStore_DerivesAndAutoUpdatesSessionTitlesFromChatDescription()
+    {
+        Assert.True(AgentStore.IsDefaultSessionTitle("New session"));
+        Assert.True(AgentStore.IsDefaultSessionTitle("Session Jan 2 10:54"));
+        Assert.False(AgentStore.IsDefaultSessionTitle("Fix KasmVNC detection"));
+
+        Assert.Equal("Fix KasmVNC detection", AgentStore.DeriveSessionTitle("  @agy   Fix\n  KasmVNC   detection "));
+        Assert.Equal("Image prompt", AgentStore.DeriveSessionTitle("[Attached images - inspect using read_file]:\n- /tmp/a.png"));
+        Assert.EndsWith("…", AgentStore.DeriveSessionTitle(new string('a', 100), maxLength: 30));
+
+        var dbPath = Path.Combine(_tempDir, "auto-title.db");
+        var store = new AgentStore(dbPath);
+        await store.SaveProfileAsync(new AgentProfile("c1", "coder", "Coder", AgentDriverKind.OpenAiCompatible, "gpt-5"));
+
+        var session = await store.CreateSessionAsync("ws1", AgentStore.DefaultSessionTitle, ["coder"]);
+        var driver = new DelegateDriver(ctx => [new AgentEvent(AgentEventKind.Completed, ctx.Agent.Handle)]);
+        var orchestrator = new AgentOrchestrator(store, [driver]);
+
+        await foreach (var _ in orchestrator.SendUserMessageAsync(session.Id, _tempDir, "Add delete button with confirmation to sessions")) { }
+
+        var updated = await store.GetSessionAsync(session.Id);
+        Assert.NotNull(updated);
+        Assert.Equal("Add delete button with confirmation to sessions", updated!.Title);
+
+        // Legacy timestamp sessions with messages are backfilled when store re-opens
+        var legacy = await store.CreateSessionAsync("ws1", "Session Jan 2 10:54", ["coder"]);
+        await store.AppendMessageAsync(legacy.Id, "user", "user", "Refactor sidebar layout");
+
+        var reopened = new AgentStore(dbPath);
+        var backfilled = await reopened.GetSessionAsync(legacy.Id);
+        Assert.Equal("Refactor sidebar layout", backfilled!.Title);
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);

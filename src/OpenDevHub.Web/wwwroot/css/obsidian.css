@@ -122,12 +122,45 @@ html, body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+}
+
+.odh-session-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
 }
 
 .odh-session-age {
     font-size: 11px;
     color: var(--odh-dim);
     flex-shrink: 0;
+}
+
+.odh-session-delete-btn {
+    background: none;
+    border: none;
+    color: var(--odh-dim);
+    cursor: pointer;
+    padding: 2px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.65;
+    transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+
+.odh-session-row:hover .odh-session-delete-btn,
+.odh-session-row.active .odh-session-delete-btn {
+    opacity: 1;
+}
+
+.odh-session-delete-btn:hover {
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.14);
 }
 
 /* 2-Tier Floating Composer Dock + Expanding Top Activity Tray */

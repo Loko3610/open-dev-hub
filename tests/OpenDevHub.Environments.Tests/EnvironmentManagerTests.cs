@@ -130,6 +130,15 @@ public sealed class EnvironmentManagerTests
         Assert.Contains(manager.GetModules(), m => m.Id == "cli-agy");
     }
 
+    [Fact]
+    public void KasmVncModule_UsesNonInteractiveDetection()
+    {
+        var kasm = BuiltInModules.All.Single(m => m.Id == "kasmvnc");
+        Assert.DoesNotContain("vncserver -version", kasm.DetectCommand, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Xvnc -version", kasm.DetectCommand, StringComparison.Ordinal);
+        Assert.Contains("kasmvnc.service", kasm.InstallScript, StringComparison.Ordinal);
+    }
+
     private sealed class FakeProcessRunner(Func<string, ProcessCaptureResult>? onCapture = null) : IProcessRunner
     {
         public IReadOnlyDictionary<string, string>? LastEnvironment { get; private set; }

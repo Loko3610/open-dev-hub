@@ -30,16 +30,67 @@ public static class BuiltInModules
             Name: "KasmVNC Desktop (XFCE)",
             Description: "Loopback-only XFCE desktop (127.0.0.1:8444) proxied through the Hub at /vnc/.",
             Category: ModuleCategory.DesktopMobile,
-            DetectCommand: "vncserver -version 2>&1 | head -n1",
+            DetectCommand: "Xvnc -version 2>&1 | grep -m1 -i 'KasmVNC' || dpkg-query -W -f='${Status} ${Version}\\n' kasmvncserver 2>/dev/null | awk '/install ok installed/{print \"KasmVNC \" $NF}'",
             InstallScript: """
                 set -Eeuo pipefail
                 sudo apt-get update
-                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal dbus-x11
-                kasm_url="$(curl -fsSL https://api.github.com/repos/kasmtech/KasmVNC/releases/latest | jq -r '.assets[] | select(.name | test("noble_.*amd64\\.deb$")) | .browser_download_url' | head -n1)"
-                [[ -n "$kasm_url" ]] || { echo "Could not find KasmVNC Ubuntu Noble .deb asset." >&2; exit 1; }
-                curl -fsSL "$kasm_url" -o /tmp/kasmvnc.deb
-                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/kasmvnc.deb
-                rm -f /tmp/kasmvnc.deb
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal dbus-x11 ssl-cert
+                if ! dpkg-query -W -f='${Status}' kasmvncserver 2>/dev/null | grep -q 'install ok installed'; then
+                    kasm_url="$(curl -fsSL https://api.github.com/repos/kasmtech/KasmVNC/releases/latest | jq -r '.assets[] | select(.name | test("noble_.*amd64\\.deb$")) | .browser_download_url' | head -n1)"
+                    [[ -n "$kasm_url" ]] || { echo "Could not find KasmVNC Ubuntu Noble .deb asset." >&2; exit 1; }
+                    curl -fsSL "$kasm_url" -o /tmp/kasmvnc.deb
+                    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/kasmvnc.deb
+                    rm -f /tmp/kasmvnc.deb
+                fi
+                sudo usermod -aG ssl-cert "$USER" || true
+                mkdir -p "$HOME/.vnc"
+                chmod 700 "$HOME/.vnc"
+                cat <<'EOF' > "$HOME/.vnc/kasmvnc.yaml"
+                network:
+                  interface: 127.0.0.1
+                  websocket_port: 8444
+                  ssl:
+                    require_ssl: true
+                EOF
+                cat <<'EOF' > "$HOME/.vnc/xstartup"
+                #!/usr/bin/env bash
+                unset SESSION_MANAGER
+                unset DBUS_SESSION_BUS_ADDRESS
+                exec startxfce4
+                EOF
+                chmod +x "$HOME/.vnc/xstartup"
+                touch "$HOME/.vnc/.de-was-selected"
+                if [[ ! -s "$HOME/.kasmpasswd" ]]; then
+                    vnc_pass="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-16)"
+                    vncpasswd_bin="$(command -v kasmvncpasswd || command -v vncpasswd || true)"
+                    if [[ -n "$vncpasswd_bin" ]]; then
+                        printf '%s\n%s\n' "$vnc_pass" "$vnc_pass" | "$vncpasswd_bin" -u "$USER" -w >/dev/null 2>&1 || true
+                    fi
+                fi
+                vncserver_bin="$(command -v vncserver || command -v kasmvncserver || echo /usr/bin/vncserver)"
+                cat <<EOF | sudo tee /etc/systemd/system/kasmvnc.service >/dev/null
+                [Unit]
+                Description=KasmVNC Desktop (loopback-only for Open Dev Hub)
+                After=network.target
+
+                [Service]
+                Type=forking
+                User=${USER}
+                SupplementaryGroups=ssl-cert
+                WorkingDirectory=${HOME}
+                Environment="HOME=${HOME}"
+                Environment="USER=${USER}"
+                ExecStartPre=-${vncserver_bin} -kill :1
+                ExecStart=${vncserver_bin} :1 -interface 127.0.0.1 -websocketPort 8444 -select-de manual -disableBasicAuth
+                ExecStop=${vncserver_bin} -kill :1
+                Restart=on-failure
+                RestartSec=5
+
+                [Install]
+                WantedBy=multi-user.target
+                EOF
+                sudo systemctl daemon-reload
+                sudo systemctl enable --now kasmvnc.service || true
                 """),
 
         new(

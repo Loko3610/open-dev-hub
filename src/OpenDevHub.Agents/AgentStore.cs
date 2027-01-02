@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace OpenDevHub.Agents;
@@ -6,8 +7,10 @@ namespace OpenDevHub.Agents;
 /// <summary>
 /// SQLite persistence for AgentProfiles, AgentSessions, and AgentMessages.
 /// </summary>
-public sealed class AgentStore
+public sealed partial class AgentStore
 {
+    public const string DefaultSessionTitle = "New session";
+
     private readonly string _dbPath;
 
     public AgentStore(string dbPath)
@@ -174,6 +177,83 @@ public sealed class AgentStore
                 DateTimeOffset.Parse(r.GetString(6))));
         }
         return list;
+    }
+
+    public async Task<bool> DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            PRAGMA foreign_keys = ON;
+            DELETE FROM AgentMessages WHERE SessionId = $id;
+            DELETE FROM AgentSessions WHERE Id = $id;
+            SELECT changes();
+            """;
+        cmd.Parameters.AddWithValue("$id", sessionId);
+        var deleted = Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken));
+        return deleted > 0;
+    }
+
+    public async Task<bool> UpdateSessionTitleAsync(
+        string sessionId,
+        string title,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = DeriveSessionTitle(title);
+        await using var conn = await OpenAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE AgentSessions SET Title = $title WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$id", sessionId);
+        cmd.Parameters.AddWithValue("$title", normalized);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
+    public static bool IsDefaultSessionTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+        var trimmed = title.Trim();
+        if (trimmed.Equals(DefaultSessionTitle, StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("(New session)", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("New conversation", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return LegacyTimestampTitleRegex().IsMatch(trimmed);
+    }
+
+    public static string DeriveSessionTitle(string? messageText, int maxLength = 60)
+    {
+        if (string.IsNullOrWhiteSpace(messageText))
+            return DefaultSessionTitle;
+
+        var text = messageText;
+        const string attachMarker = "[Attached images - inspect using read_file]:";
+        var markerIdx = text.IndexOf(attachMarker, StringComparison.Ordinal);
+        if (markerIdx >= 0)
+            text = text[..markerIdx];
+
+        // Collapse whitespace and newlines to a single clean line
+        text = WhitespaceCollapseRegex().Replace(text, " ").Trim();
+
+        // Strip leading markdown heading markers (e.g. "# ", "## ")
+        text = text.TrimStart('#', ' ');
+
+        // Strip a leading @agent mention when followed by actual task text
+        var strippedMention = LeadingMentionStripRegex().Replace(text, "");
+        if (!string.IsNullOrWhiteSpace(strippedMention))
+            text = strippedMention.Trim();
+
+        if (string.IsNullOrWhiteSpace(text))
+            return markerIdx >= 0 ? "Image prompt" : DefaultSessionTitle;
+
+        if (text.Length <= maxLength)
+            return text;
+
+        var cutoff = text.LastIndexOf(' ', Math.Min(maxLength - 1, text.Length - 1));
+        if (cutoff < maxLength / 2)
+            cutoff = maxLength - 1;
+
+        return text[..cutoff].TrimEnd(' ', ',', ';', ':', '-', '.') + "…";
     }
 
     public async Task RecordUsageAsync(
@@ -352,7 +432,50 @@ public sealed class AgentStore
             CREATE INDEX IF NOT EXISTS IX_UsageLogs_Provider_Created ON UsageLogs (ProviderKey, CreatedAt);
             """;
         cmd.ExecuteNonQuery();
+        BackfillDefaultSessionTitles(conn);
     }
+
+    private static void BackfillDefaultSessionTitles(SqliteConnection conn)
+    {
+        var candidates = new List<(string Id, string Title)>();
+        using (var selectCmd = conn.CreateCommand())
+        {
+            selectCmd.CommandText = "SELECT Id, Title FROM AgentSessions;";
+            using var reader = selectCmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var id = reader.GetString(0);
+                var title = reader.GetString(1);
+                if (IsDefaultSessionTitle(title))
+                    candidates.Add((id, title));
+            }
+        }
+
+        foreach (var (id, _) in candidates)
+        {
+            using var msgCmd = conn.CreateCommand();
+            msgCmd.CommandText = "SELECT Content FROM AgentMessages WHERE SessionId = $sid AND SenderRole = 'user' ORDER BY rowid ASC LIMIT 1;";
+            msgCmd.Parameters.AddWithValue("$sid", id);
+            var firstUserMsg = msgCmd.ExecuteScalar() as string;
+            if (string.IsNullOrWhiteSpace(firstUserMsg)) continue;
+
+            var derived = DeriveSessionTitle(firstUserMsg);
+            using var updateCmd = conn.CreateCommand();
+            updateCmd.CommandText = "UPDATE AgentSessions SET Title = $title WHERE Id = $id;";
+            updateCmd.Parameters.AddWithValue("$title", derived);
+            updateCmd.Parameters.AddWithValue("$id", id);
+            updateCmd.ExecuteNonQuery();
+        }
+    }
+
+    [GeneratedRegex(@"^Session [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}$")]
+    private static partial Regex LegacyTimestampTitleRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceCollapseRegex();
+
+    [GeneratedRegex(@"^@[A-Za-z0-9_-]+\s+")]
+    private static partial Regex LeadingMentionStripRegex();
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {

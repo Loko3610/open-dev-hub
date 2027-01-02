@@ -251,6 +251,58 @@ public sealed class WebAuthAndProxyTests : IDisposable
     }
 
     [Fact]
+    public void ChatTimelineGrouper_UpdatesPreviousPlanStepsCardInPlaceWithinTurn()
+    {
+        const string stepsV1 = """{"steps":[{"title":"Step 1","status":"in_progress"},{"title":"Step 2","status":"pending"}]}""";
+        const string stepsV2 = """{"steps":[{"title":"Step 1","status":"done"},{"title":"Step 2","status":"in_progress"}]}""";
+        const string stepsV3 = """{"steps":[{"title":"Step 1","status":"done"},{"title":"Step 2","status":"done"}]}""";
+        const string otherAgentSteps = """{"steps":[{"title":"Peer step","status":"in_progress"}]}""";
+        const string nextTurnSteps = """{"steps":[{"title":"Next turn","status":"in_progress"}]}""";
+
+        var timeline = new List<OpenDevHub.Agents.AgentEvent>
+        {
+            new(OpenDevHub.Agents.AgentEventKind.TextDelta, "user", "First request"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "update_steps", ToolInput: stepsV1),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"A.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"B.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "update_steps", ToolInput: stepsV2),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"C.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"D.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"E.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "edit_file", ToolInput: "{\"Path\":\"F.cs\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "update_steps", ToolInput: stepsV3),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "opencode", ToolName: "update_steps", ToolInput: otherAgentSteps),
+            new(OpenDevHub.Agents.AgentEventKind.TextDelta, "agy", "All done."),
+            new(OpenDevHub.Agents.AgentEventKind.TextDelta, "user", "Second request"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "update_steps", ToolInput: nextTurnSteps)
+        };
+
+        var grouped = OpenDevHub.Web.Services.ChatTimelineGrouper.Group(timeline);
+
+        // Expected entries:
+        // 0: user ("First request")
+        // 1: agy plan card (StartIndex=1, updated in place to stepsV3)
+        // 2: tool group of 6 edits (A..F stayed contiguous across the in-place update_steps)
+        // 3: opencode plan card (distinct agent handle)
+        // 4: agy text ("All done.")
+        // 5: user ("Second request")
+        // 6: agy plan card for new turn (nextTurnSteps)
+        Assert.Equal(7, grouped.Count);
+
+        Assert.Equal(1, grouped[1].StartIndex);
+        Assert.Equal(stepsV3, grouped[1].Event?.ToolInput);
+
+        Assert.True(grouped[2].IsToolGroup);
+        Assert.Equal(6, grouped[2].ToolGroup!.Count);
+
+        Assert.Equal("opencode", grouped[3].Event?.AgentHandle);
+        Assert.Equal(otherAgentSteps, grouped[3].Event?.ToolInput);
+
+        Assert.Equal("user", grouped[5].Event?.AgentHandle);
+        Assert.Equal(nextTurnSteps, grouped[6].Event?.ToolInput);
+    }
+
+    [Fact]
     public void ChatTimelineGrouper_FormatsLiveActivityAndElapsedDuration()
     {
         var readEvt = new OpenDevHub.Agents.AgentEvent(

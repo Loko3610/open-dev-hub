@@ -10,6 +10,7 @@
 @inject AnthropicAgentDriver AnthropicDriver
 @inject ISecretStore Secrets
 @inject HubSessionState SessionState
+@inject IDialogService DialogService
 @inject IJSRuntime JS
 
 <div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
@@ -34,8 +35,15 @@
                     {
                         <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                              @onclick="@(() => OpenSessionAsync(s, null))">
-                            <span class="odh-session-title">@s.Title</span>
-                            <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
+                            <span class="odh-session-title" title="@s.Title">@s.Title</span>
+                            <span class="odh-session-meta">
+                                <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
+                                <button type="button" class="odh-session-delete-btn" title="Delete session"
+                                        @onclick="@(() => ConfirmAndDeleteSessionAsync(s))"
+                                        @onclick:stopPropagation="true">
+                                    <MudIcon Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small" Style="font-size:14px;" />
+                                </button>
+                            </span>
                         </div>
                     }
                 </div>
@@ -56,8 +64,15 @@
                         {
                             <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                                  @onclick="@(() => OpenSessionAsync(s, ws))">
-                                <span class="odh-session-title">@s.Title</span>
-                                <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
+                                <span class="odh-session-title" title="@s.Title">@s.Title</span>
+                                <span class="odh-session-meta">
+                                    <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
+                                    <button type="button" class="odh-session-delete-btn" title="Delete session"
+                                            @onclick="@(() => ConfirmAndDeleteSessionAsync(s))"
+                                            @onclick:stopPropagation="true">
+                                        <MudIcon Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small" Style="font-size:14px;" />
+                                    </button>
+                                </span>
                             </div>
                         }
                     </div>
@@ -222,7 +237,7 @@
                                 var steps = ChatTimelineGrouper.TryParsePlanSteps(item.ToolName, item.ToolInput);
                                 @if (steps is { Count: > 0 })
                                 {
-                                    <div class="odh-steps-card">
+                                    <div class="odh-steps-card" @key="@($"steps-{entry.StartIndex}")">
                                         @foreach (var step in steps)
                                         {
                                             var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
@@ -915,9 +930,43 @@
 
     private async Task CreateAndOpenSessionAsync(string workspaceId, WorkspaceRecord? ws)
     {
-        var created = await AgentStore.CreateSessionAsync(workspaceId, $"Session {DateTime.Now:MMM d HH:mm}", _profiles.Select(p => p.Handle));
+        var created = await AgentStore.CreateSessionAsync(workspaceId, AgentStore.DefaultSessionTitle, _profiles.Select(p => p.Handle));
         _allSessions = await AgentStore.ListSessionsAsync();
         await OpenSessionAsync(created, ws);
+    }
+
+    private async Task ConfirmAndDeleteSessionAsync(AgentSession session)
+    {
+        var confirmed = await DialogService.ShowMessageBox(
+            "Delete Session",
+            $"Delete \"{session.Title}\" and all of its messages? This cannot be undone.",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirmed != true) return;
+
+        var deletingActive = _session?.Id == session.Id;
+        if (deletingActive && _isRunning)
+            _turnCts?.Cancel();
+
+        await AgentStore.DeleteSessionAsync(session.Id);
+        _allSessions = await AgentStore.ListSessionsAsync();
+
+        if (deletingActive)
+        {
+            var next = _allSessions.FirstOrDefault(s => s.WorkspaceId.Equals(session.WorkspaceId, StringComparison.OrdinalIgnoreCase))
+                ?? _allSessions.FirstOrDefault();
+
+            if (next is not null)
+            {
+                var nextWs = _workspaces.FirstOrDefault(w => w.Id == next.WorkspaceId);
+                await OpenSessionAsync(next, nextWs);
+            }
+            else
+            {
+                await CreateAndOpenSessionAsync(_activeWorkspace?.Id ?? GeneralWorkspaceId, _activeWorkspace);
+            }
+        }
     }
 
     private async Task OpenSessionAsync(AgentSession session, WorkspaceRecord? ws)
@@ -950,6 +999,14 @@
         try { await JS.InvokeVoidAsync("openDevHubChat.resetHeight", "odh-chat-prompt"); } catch { }
         _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, "user", text));
         _activity.ResetForNewTurn();
+
+        if (AgentStore.IsDefaultSessionTitle(_session.Title))
+        {
+            var derivedTitle = AgentStore.DeriveSessionTitle(text);
+            await AgentStore.UpdateSessionTitleAsync(_session.Id, derivedTitle);
+            _session = _session with { Title = derivedTitle };
+            _allSessions = await AgentStore.ListSessionsAsync();
+        }
 
         var targetHandle = !string.IsNullOrWhiteSpace(_selectedAgentHandle)
             ? _selectedAgentHandle
@@ -1013,6 +1070,7 @@
             _isRunning = false;
             _turnCts?.Dispose();
             _turnCts = null;
+            _allSessions = await AgentStore.ListSessionsAsync();
             StateHasChanged();
             try { await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll"); } catch { }
         }
