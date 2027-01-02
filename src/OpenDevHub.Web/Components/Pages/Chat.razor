@@ -17,13 +17,13 @@
     <!-- Left Sidebar: + New Conversation, Grouped Sessions, Instant Usage, Bottom Settings -->
     @if (_showSessionsPanel)
     {
-        <aside class="odh-sidebar">
+        <aside id="odh-sessions-sidebar" class="odh-sidebar odh-sessions-sidebar">
             <button class="odh-new-btn" @onclick="@(() => CreateAndOpenSessionAsync(_activeWorkspace?.Id ?? GeneralWorkspaceId, _activeWorkspace))">
                 <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" Style="font-size:16px;" />
                 <span>New Conversation</span>
             </button>
 
-            <div style="flex:1; overflow-y:auto; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
+            <div style="flex:1; min-width:0; overflow-y:auto; overflow-x:hidden; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
                 <!-- General (No Folder) -->
                 <div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 6px 4px; font-size:11px; color:#5e5e69; font-weight:600;">
@@ -137,6 +137,12 @@
                 </button>
             </div>
         </aside>
+        <div id="odh-sessions-resizer"
+             class="odh-sidebar-resizer"
+             role="separator"
+             aria-orientation="vertical"
+             aria-label="Resize sessions sidebar"
+             title="Drag to resize sessions panel (double-click to reset)"></div>
     }
 
     <!-- Center Recessed Pure-Obsidian Canvas -->
@@ -784,6 +790,15 @@
             {
                 _dotNetRef = DotNetObjectReference.Create(this);
                 await JS.InvokeVoidAsync("openDevHubChat.initComposer", "odh-chat-prompt", "odh-chat-send", "odh-chat-image-input", _dotNetRef);
+            }
+            catch { /* JS not ready during prerender */ }
+        }
+
+        if (IsActive && _showSessionsPanel)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("openDevHubChat.initSidebarResizer", "odh-sessions-sidebar", "odh-sessions-resizer", 248, 496, "odh.sessionsSidebarWidth");
             }
             catch { /* JS not ready during prerender */ }
         }

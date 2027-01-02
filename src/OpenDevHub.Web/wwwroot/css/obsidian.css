@@ -71,6 +71,42 @@ html, body {
     min-height: 0;
 }
 
+.odh-sessions-sidebar {
+    min-width: 248px;
+    max-width: 496px;
+    padding-right: 6px;
+}
+
+.odh-sidebar-resizer {
+    width: 6px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    position: relative;
+    touch-action: none;
+    user-select: none;
+}
+
+.odh-sidebar-resizer::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    left: 50%;
+    width: 2px;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: transparent;
+    transition: background 0.12s;
+}
+
+.odh-sidebar-resizer:hover::after {
+    background: var(--odh-border-hover);
+}
+
+.odh-sidebar-resizer.dragging::after {
+    background: var(--odh-accent);
+}
+
 .odh-new-btn {
     width: 100%;
     background: var(--odh-accent-soft);
@@ -97,7 +133,9 @@ html, body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: nowrap;
     gap: 8px;
+    min-width: 0;
     padding: 6px 8px;
     border-radius: 7px;
     font-size: 12.5px;
@@ -122,21 +160,26 @@ html, body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
 }
 
 .odh-session-meta {
     display: inline-flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .odh-session-age {
     font-size: 11px;
     color: var(--odh-dim);
     flex-shrink: 0;
+    white-space: nowrap;
+    line-height: 1;
 }
 
 .odh-session-delete-btn {
@@ -145,10 +188,13 @@ html, body {
     color: var(--odh-dim);
     cursor: pointer;
     padding: 2px;
+    margin: 0;
     border-radius: 5px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
     opacity: 0.65;
     transition: opacity 0.12s, color 0.12s, background 0.12s;
 }

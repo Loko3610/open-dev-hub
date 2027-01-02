@@ -100,5 +100,78 @@ window.openDevHubChat = {
                 }
             }
         }
+    },
+
+    initSidebarResizer(sidebarId, handleId, minWidth, maxWidth, storageKey) {
+        const sidebar = document.getElementById(sidebarId);
+        const handle = document.getElementById(handleId);
+        if (!sidebar || !handle) return;
+
+        const min = Number(minWidth) || 248;
+        const max = Number(maxWidth) || min * 2;
+        const clamp = (w) => Math.min(max, Math.max(min, Math.round(w)));
+
+        if (!sidebar.style.width && storageKey) {
+            try {
+                const saved = parseInt(localStorage.getItem(storageKey) || "", 10);
+                if (!Number.isNaN(saved)) {
+                    sidebar.style.width = clamp(saved) + "px";
+                }
+            } catch { /* ignore storage errors */ }
+        }
+
+        if (handle.dataset.odhBound === "1") return;
+        handle.dataset.odhBound = "1";
+
+        let dragging = false;
+        let startX = 0;
+        let startWidth = min;
+
+        const persist = (width) => {
+            if (!storageKey) return;
+            try {
+                localStorage.setItem(storageKey, String(width));
+            } catch { /* ignore storage errors */ }
+        };
+
+        const endDrag = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove("dragging");
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+            if (e && typeof e.pointerId === "number") {
+                try { handle.releasePointerCapture(e.pointerId); } catch { }
+            }
+            const finalWidth = clamp(sidebar.getBoundingClientRect().width);
+            sidebar.style.width = finalWidth + "px";
+            persist(finalWidth);
+        };
+
+        handle.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 && e.pointerType === "mouse") return;
+            e.preventDefault();
+            dragging = true;
+            startX = e.clientX;
+            startWidth = sidebar.getBoundingClientRect().width;
+            handle.classList.add("dragging");
+            document.body.style.cursor = "col-resize";
+            document.body.style.userSelect = "none";
+            try { handle.setPointerCapture(e.pointerId); } catch { }
+        });
+
+        handle.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            const nextWidth = clamp(startWidth + (e.clientX - startX));
+            sidebar.style.width = nextWidth + "px";
+        });
+
+        handle.addEventListener("pointerup", endDrag);
+        handle.addEventListener("pointercancel", endDrag);
+
+        handle.addEventListener("dblclick", () => {
+            sidebar.style.width = min + "px";
+            persist(min);
+        });
     }
 };

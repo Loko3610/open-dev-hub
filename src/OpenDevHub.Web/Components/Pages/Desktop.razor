@@ -1,27 +1,115 @@
 @page "/desktop"
 @attribute [Authorize]
 @inject EnvironmentManager EnvManager
+@inject KasmVncService KasmVnc
 
 <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
     <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-3" Style="flex:1; display:flex; flex-direction:column;">
         <MudTabPanel Text="KasmVNC Desktop (/vnc/)" Icon="@Icons.Material.Filled.DesktopWindows">
-            @if (_kasmInstalled)
-            {
-                <div class="d-flex justify-end mb-2">
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Href="/vnc/" Target="_blank" StartIcon="@Icons.Material.Filled.OpenInNew">
-                        Open Fullscreen
-                    </MudButton>
+            <div style="display:flex; flex-direction:column; gap:10px; height:100%;">
+                <!-- Status & Controls Toolbar -->
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#0d131c; border:1px solid #202d3f; border-radius:10px; padding:8px 12px;">
+                    <span style="display:inline-flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; padding:3px 10px; border-radius:999px; background:@StatusBadgeBg; color:@StatusBadgeFg; border:1px solid @StatusBadgeBorder;">
+                        <span style="width:7px; height:7px; border-radius:50%; background:@StatusDotColor;"></span>
+                        <span>@_kasmStatus.StateLabel</span>
+                    </span>
+
+                    @if (!string.IsNullOrWhiteSpace(_kasmStatus.Detail))
+                    {
+                        <span style="font-size:12px; color:#8a9bb0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+                            @_kasmStatus.Detail
+                        </span>
+                    }
+
+                    <div style="flex:1;"></div>
+
+                    @if (_kasmStatus.IsInstalled)
+                    {
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8a9bb0;">
+                            <span>Resolution</span>
+                            <select class="odh-inline-select"
+                                    style="min-width:175px; padding:5px 9px; font-size:12px;"
+                                    value="@_selectedResolution"
+                                    disabled="@(_isBusy || !_kasmStatus.IsInstalled)"
+                                    @onchange="OnResolutionChangedAsync">
+                                @foreach (var preset in KasmVncService.ResolutionPresets)
+                                {
+                                    <option value="@preset.Value">@preset.Label</option>
+                                }
+                            </select>
+                        </label>
+
+                        @if (_kasmStatus.IsRunning && _kasmStatus.IsPortListening)
+                        {
+                            <button class="odh-inline-select" style="padding:5px 10px; font-size:12px;"
+                                    disabled="@_isBusy" @onclick="RestartKasmAsync">
+                                @(_isBusy ? "Working…" : "Restart")
+                            </button>
+                            <button class="odh-inline-select" style="padding:5px 10px; font-size:12px; color:#fca5a5; border-color:rgba(239,68,68,0.35);"
+                                    disabled="@_isBusy" @onclick="StopKasmAsync">
+                                Stop
+                            </button>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Href="@VncUrl" Target="_blank" StartIcon="@Icons.Material.Filled.OpenInNew">
+                                Open Fullscreen
+                            </MudButton>
+                        }
+                        else
+                        {
+                            <button class="odh-send-pill" style="padding:5px 12px; font-size:12px;"
+                                    disabled="@_isBusy" @onclick="StartKasmAsync">
+                                @(_isBusy ? "Starting…" : _kasmStatus.IsServiceConfigured ? "Start Desktop" : "Configure & Start")
+                            </button>
+                        }
+
+                        <MudIconButton Icon="@Icons.Material.Filled.Refresh"
+                                       Size="Size.Small"
+                                       title="Refresh Status"
+                                       Disabled="@_isBusy"
+                                       OnClick="RefreshStatusAsync" />
+                    }
                 </div>
-                <iframe src="/vnc/" title="KasmVNC Desktop"
-                        style="width:100%; height:72vh; border:1px solid #2e3446; border-radius:8px; background:#0b0d12;"></iframe>
-            }
-            else
-            {
-                <MudAlert Severity="Severity.Info">
-                    KasmVNC Desktop is not installed on this VM yet. Install it anytime from
-                    <MudLink Href="/settings">Settings → Environments</MudLink>.
-                </MudAlert>
-            }
+
+                @if (!string.IsNullOrWhiteSpace(_actionMessage))
+                {
+                    <div style="padding:8px 12px; border-radius:8px; font-size:12.5px; border:1px solid @(_actionIsError ? "rgba(239,68,68,0.45)" : "rgba(16,185,129,0.4)"); background:@(_actionIsError ? "rgba(239,68,68,0.1)" : "rgba(16,185,129,0.1)"); color:@(_actionIsError ? "#fca5a5" : "#6ee7b7");">
+                        @_actionMessage
+                    </div>
+                }
+
+                @if (!_kasmStatus.IsInstalled)
+                {
+                    <MudAlert Severity="Severity.Info">
+                        KasmVNC Desktop is not installed on this VM yet. Install it anytime from
+                        <MudLink Href="/settings">Settings → Environments</MudLink>.
+                    </MudAlert>
+                }
+                else if (_kasmStatus.IsRunning && _kasmStatus.IsPortListening)
+                {
+                    <iframe @key="_iframeKey"
+                            src="@VncUrl"
+                            title="KasmVNC Desktop"
+                            style="width:100%; height:72vh; border:1px solid #2e3446; border-radius:8px; background:#0b0d12;"></iframe>
+                }
+                else
+                {
+                    <div class="odh-agent-card" style="padding:22px; align-items:flex-start; gap:12px;">
+                        <div style="font-size:15px; font-weight:600; color:#eef3f8;">
+                            KasmVNC Desktop is @_kasmStatus.StateLabel
+                        </div>
+                        <div style="font-size:13px; color:#8a9bb0; line-height:1.5;">
+                            @(_kasmStatus.Detail ?? "Start the KasmVNC systemd service to launch the loopback XFCE desktop.")
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                            <button class="odh-send-pill" disabled="@_isBusy" @onclick="StartKasmAsync">
+                                @(_isBusy ? "Starting KasmVNC…" : _kasmStatus.IsServiceConfigured ? "Start KasmVNC Desktop" : "Configure & Start KasmVNC")
+                            </button>
+                            <button class="odh-inline-select" style="padding:6px 12px;" disabled="@_isBusy" @onclick="RefreshStatusAsync">
+                                Refresh Status
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
         </MudTabPanel>
 
         <MudTabPanel Text="Android Emulator (/android/)" Icon="@Icons.Material.Filled.PhoneAndroid">
@@ -51,29 +139,218 @@
 
     private bool _wasActive = true;
     private bool _initialized;
-    private bool _kasmInstalled;
+    private bool _isBusy;
     private bool _androidInstalled;
+    private string _selectedResolution = KasmVncService.DefaultResolution;
+    private bool _userPickedResolution;
+    private string _iframeKey = "scale-0";
+    private int _iframeEpoch;
+    private string? _actionMessage;
+    private bool _actionIsError;
+
+    private KasmVncStatus _kasmStatus = new(
+        IsInstalled: false,
+        IsServiceConfigured: false,
+        IsRunning: false,
+        IsPortListening: false,
+        StateLabel: "Checking…");
+
+    private string VncUrl =>
+        string.Equals(_selectedResolution, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase)
+            ? "/vnc/?resize=remote"
+            : "/vnc/?resize=scale";
+
+    private string StatusDotColor => _kasmStatus.StateLabel switch
+    {
+        "Running" => "#10b981",
+        "Starting" => "#f59e0b",
+        "Failed" or "Error" => "#ef4444",
+        _ => "#8a9bb0"
+    };
+
+    private string StatusBadgeFg => _kasmStatus.StateLabel switch
+    {
+        "Running" => "#6ee7b7",
+        "Starting" => "#fcd34d",
+        "Failed" or "Error" => "#fca5a5",
+        _ => "#b8c6d8"
+    };
+
+    private string StatusBadgeBg => _kasmStatus.StateLabel switch
+    {
+        "Running" => "rgba(16,185,129,0.14)",
+        "Starting" => "rgba(245,158,11,0.14)",
+        "Failed" or "Error" => "rgba(239,68,68,0.14)",
+        _ => "#131b26"
+    };
+
+    private string StatusBadgeBorder => _kasmStatus.StateLabel switch
+    {
+        "Running" => "rgba(16,185,129,0.35)",
+        "Starting" => "rgba(245,158,11,0.35)",
+        "Failed" or "Error" => "rgba(239,68,68,0.35)",
+        _ => "#202d3f"
+    };
 
     protected override async Task OnInitializedAsync()
     {
-        await RefreshInstalledAsync();
+        await RefreshStatusAsync();
         _initialized = true;
     }
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_initialized && IsActive && !_wasActive && (!_kasmInstalled || !_androidInstalled))
+        if (_initialized && IsActive && !_wasActive)
         {
-            await RefreshInstalledAsync();
+            await RefreshStatusAsync();
         }
         _wasActive = IsActive;
     }
 
-    private async Task RefreshInstalledAsync()
+    private async Task RefreshStatusAsync()
     {
-        var kasm = await EnvManager.GetStatusAsync("kasmvnc");
-        var android = await EnvManager.GetStatusAsync("android");
-        _kasmInstalled = kasm.IsInstalled;
-        _androidInstalled = android.IsInstalled;
+        var kasmTask = KasmVnc.GetStatusAsync();
+        var androidTask = EnvManager.GetStatusAsync("android");
+        await Task.WhenAll(kasmTask, androidTask);
+
+        _kasmStatus = kasmTask.Result;
+        _androidInstalled = androidTask.Result.IsInstalled;
+
+        if (!_userPickedResolution &&
+            !string.IsNullOrWhiteSpace(_kasmStatus.CurrentResolution) &&
+            KasmVncService.ResolutionPresets.Any(p => string.Equals(p.Value, _kasmStatus.CurrentResolution, StringComparison.OrdinalIgnoreCase)))
+        {
+            _selectedResolution = _kasmStatus.CurrentResolution!;
+        }
+    }
+
+    private async Task StartKasmAsync()
+    {
+        _isBusy = true;
+        _actionMessage = null;
+        _actionIsError = false;
+        StateHasChanged();
+
+        try
+        {
+            var res = await KasmVnc.StartAsync();
+            _actionMessage = res.Message;
+            _actionIsError = !res.Success;
+            if (res.Success && !string.Equals(_selectedResolution, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase))
+            {
+                await KasmVnc.SetResolutionAsync(_selectedResolution);
+            }
+            await RefreshStatusAsync();
+            if (_kasmStatus.IsRunning && _kasmStatus.IsPortListening)
+            {
+                _iframeEpoch++;
+                _iframeKey = $"{(_selectedResolution == KasmVncService.AutoResolutionValue ? "remote" : "scale")}-{_iframeEpoch}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _actionMessage = ex.Message;
+            _actionIsError = true;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task RestartKasmAsync()
+    {
+        _isBusy = true;
+        _actionMessage = null;
+        _actionIsError = false;
+        StateHasChanged();
+
+        try
+        {
+            var res = await KasmVnc.RestartAsync();
+            _actionMessage = res.Message;
+            _actionIsError = !res.Success;
+            if (res.Success && !string.Equals(_selectedResolution, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase))
+            {
+                await KasmVnc.SetResolutionAsync(_selectedResolution);
+            }
+            await RefreshStatusAsync();
+            _iframeEpoch++;
+            _iframeKey = $"{(_selectedResolution == KasmVncService.AutoResolutionValue ? "remote" : "scale")}-{_iframeEpoch}";
+        }
+        catch (Exception ex)
+        {
+            _actionMessage = ex.Message;
+            _actionIsError = true;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task StopKasmAsync()
+    {
+        _isBusy = true;
+        _actionMessage = null;
+        _actionIsError = false;
+        StateHasChanged();
+
+        try
+        {
+            var res = await KasmVnc.StopAsync();
+            _actionMessage = res.Message;
+            _actionIsError = !res.Success;
+            await RefreshStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionMessage = ex.Message;
+            _actionIsError = true;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task OnResolutionChangedAsync(ChangeEventArgs e)
+    {
+        var next = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(next))
+            return;
+
+        var wasAuto = string.Equals(_selectedResolution, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase);
+        var isAuto = string.Equals(next, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase);
+
+        _selectedResolution = next;
+        _userPickedResolution = true;
+        _isBusy = true;
+        _actionMessage = null;
+        _actionIsError = false;
+        StateHasChanged();
+
+        try
+        {
+            var res = await KasmVnc.SetResolutionAsync(next);
+            _actionMessage = res.Message;
+            _actionIsError = !res.Success;
+            await RefreshStatusAsync();
+
+            if (wasAuto != isAuto)
+            {
+                _iframeEpoch++;
+                _iframeKey = $"{(isAuto ? "remote" : "scale")}-{_iframeEpoch}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _actionMessage = ex.Message;
+            _actionIsError = true;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
     }
 }

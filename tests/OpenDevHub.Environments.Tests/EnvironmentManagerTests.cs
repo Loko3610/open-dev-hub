@@ -137,6 +137,101 @@ public sealed class EnvironmentManagerTests
         Assert.DoesNotContain("vncserver -version", kasm.DetectCommand, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Xvnc -version", kasm.DetectCommand, StringComparison.Ordinal);
         Assert.Contains("kasmvnc.service", kasm.InstallScript, StringComparison.Ordinal);
+        Assert.Contains("-DisableBasicAuth", kasm.InstallScript, StringComparison.Ordinal);
+        Assert.Contains("x11-xserver-utils", kasm.InstallScript, StringComparison.Ordinal);
+        Assert.Contains("prompt: false", kasm.InstallScript, StringComparison.Ordinal);
+        Assert.Contains("systemctl restart kasmvnc.service", kasm.InstallScript, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KasmVncService_ParsesProbeStatesCorrectly()
+    {
+        var running = KasmVncService.ParseProbeOutput("""
+            INSTALLED=1
+            VERSION=KasmVNC 1.5.2
+            CONFIGURED=1
+            SERVICE_STATE=active
+            PORT_OPEN=1
+            RESOLUTION=1920x1080
+            """);
+        Assert.True(running.IsInstalled);
+        Assert.True(running.IsServiceConfigured);
+        Assert.True(running.IsRunning);
+        Assert.True(running.IsPortListening);
+        Assert.Equal("Running", running.StateLabel);
+        Assert.Equal("1920x1080", running.CurrentResolution);
+        Assert.Contains("1920x1080", running.Detail);
+
+        var unconfigured = KasmVncService.ParseProbeOutput("""
+            INSTALLED=1
+            VERSION=KasmVNC 1.5.2
+            CONFIGURED=0
+            SERVICE_STATE=missing
+            PORT_OPEN=0
+            RESOLUTION=
+            """);
+        Assert.True(unconfigured.IsInstalled);
+        Assert.False(unconfigured.IsServiceConfigured);
+        Assert.False(unconfigured.IsRunning);
+        Assert.Equal("Not Configured", unconfigured.StateLabel);
+
+        var stopped = KasmVncService.ParseProbeOutput("""
+            INSTALLED=1
+            VERSION=KasmVNC 1.5.2
+            CONFIGURED=1
+            SERVICE_STATE=inactive
+            PORT_OPEN=0
+            RESOLUTION=1600x900
+            """);
+        Assert.Equal("Stopped", stopped.StateLabel);
+        Assert.Equal("1600x900", stopped.CurrentResolution);
+
+        var notInstalled = KasmVncService.ParseProbeOutput("INSTALLED=0\nCONFIGURED=0\nSERVICE_STATE=missing\nPORT_OPEN=0\n");
+        Assert.False(notInstalled.IsInstalled);
+        Assert.Equal("Not Installed", notInstalled.StateLabel);
+    }
+
+    [Theory]
+    [InlineData("1920x1080", true, 1920, 1080)]
+    [InlineData("1280x720", true, 1280, 720)]
+    [InlineData("3840x2160", true, 3840, 2160)]
+    [InlineData("320x240", false, 0, 0)]
+    [InlineData("1920x1080; rm -rf /", false, 0, 0)]
+    [InlineData("auto", false, 0, 0)]
+    public void KasmVncService_ValidatesResolutionStrings(string input, bool expectedValid, int expectedW, int expectedH)
+    {
+        var ok = KasmVncService.TryParseResolution(input, out var w, out var h);
+        Assert.Equal(expectedValid, ok);
+        if (expectedValid)
+        {
+            Assert.Equal(expectedW, w);
+            Assert.Equal(expectedH, h);
+        }
+    }
+
+    [Fact]
+    public async Task KasmVncService_SetResolutionAsync_WritesConfigAndAppliesXrandr_AndRejectsInvalidInput()
+    {
+        string? capturedScript = null;
+        var runner = new FakeProcessRunner(script =>
+        {
+            capturedScript = script;
+            return new ProcessCaptureResult(0, "", "");
+        });
+        var svc = new KasmVncService(runner);
+
+        var autoRes = await svc.SetResolutionAsync("auto");
+        Assert.True(autoRes.Success);
+        Assert.Null(capturedScript);
+
+        var fixedRes = await svc.SetResolutionAsync("2560x1440");
+        Assert.True(fixedRes.Success);
+        Assert.NotNull(capturedScript);
+        Assert.Contains("width: 2560", capturedScript, StringComparison.Ordinal);
+        Assert.Contains("height: 1440", capturedScript, StringComparison.Ordinal);
+        Assert.Contains("xrandr", capturedScript, StringComparison.Ordinal);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.SetResolutionAsync("1920x1080 && whoami"));
     }
 
     private sealed class FakeProcessRunner(Func<string, ProcessCaptureResult>? onCapture = null) : IProcessRunner

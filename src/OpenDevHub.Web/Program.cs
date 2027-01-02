@@ -32,6 +32,7 @@ builder.Services.AddMudServices();
 // Chunk 1: Environments
 builder.Services.AddSingleton<IProcessRunner, BashProcessRunner>();
 builder.Services.AddSingleton<EnvironmentManager>();
+builder.Services.AddSingleton<KasmVncService>();
 builder.Services.AddHttpClient<SelfUpdateService>();
 
 // Chunk 2: Security & Master Vault
