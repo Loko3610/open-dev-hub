@@ -2,69 +2,145 @@
 @attribute [Authorize]
 @implements IAsyncDisposable
 @inject HubSessionState SessionState
+@inject WorkspaceRegistry Workspaces
 @inject WorkspaceFileService FileService
 @inject IJSRuntime JS
 
-<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="pa-4" Style="height:100%; display:flex; flex-direction:column; gap:10px;">
+<div style="flex:1; height:100%; display:flex; min-height:0; background:#0b1017;">
     @if (SessionState.ActiveWorkspace is null)
     {
-        <MudAlert Severity="Severity.Info">
-            No active workspace selected. Open <MudLink Href="/settings">Settings → Workspaces</MudLink> to clone or pick a repository.
-        </MudAlert>
+        <section class="odh-canvas-frame" style="margin:6px 8px 8px; align-items:center; justify-content:center; padding:24px;">
+            <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.1em; color:#10b981; font-weight:600; margin-bottom:8px;">
+                Code Editor
+            </div>
+            <h2 style="font-size:20px; font-weight:600; color:#eef3f8; margin:0 0 8px;">No active workspace selected</h2>
+            <p style="font-size:13px; color:#8a9bb0; margin:0 0 18px;">
+                Clone or pick a repository in Settings to browse files and edit code.
+            </p>
+            <a href="/settings" class="odh-send-pill" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:15px;" />
+                <span>Open Settings → Workspaces</span>
+            </a>
+        </section>
     }
     else
     {
-        <MudPaper Class="pa-2 d-flex align-center gap-2" Elevation="1">
-            <MudText Typo="Typo.subtitle2" Style="font-weight:600;">
-                @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
-            </MudText>
-            @if (!string.IsNullOrEmpty(_openFilePath))
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@_openFilePath</MudChip>
-            }
-            <MudSpacer />
-            @if (!string.IsNullOrEmpty(_status))
-            {
-                <MudText Typo="Typo.caption" Color="Color.Success">@_status</MudText>
-            }
-            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
-                       Disabled="@string.IsNullOrEmpty(_openFilePath)" OnClick="SaveAsync">
-                Save
-            </MudButton>
-        </MudPaper>
-
-        <div style="flex:1; min-height:0; display:flex; gap:12px;">
-            <!-- File Browser -->
-            <MudPaper Elevation="1" Class="pa-2" Style="width:270px; flex-shrink:0; display:flex; flex-direction:column; gap:6px; overflow-y:auto;">
-                <div class="d-flex align-center justify-space-between px-1">
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">
-                        /@_currentDir
-                    </MudText>
-                    @if (!string.IsNullOrEmpty(_currentDir))
+        <!-- Left Sidebar: Workspace Explorer Tree (matches AI Chat, Git & Terminal) -->
+        <aside class="odh-sidebar" style="width:270px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:2px 4px 8px;">
+                <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#5c6e84; font-weight:600;">
+                    Explorer
+                </span>
+                <div style="display:inline-flex; align-items:center; gap:2px;">
+                    @if (_expandedDirs.Count > 0)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="NavigateUp">↑ Up</MudButton>
+                        <button type="button" class="odh-tree-icon-btn" title="Collapse all folders" @onclick="CollapseAll">
+                            <MudIcon Icon="@Icons.Material.Outlined.UnfoldLess" Size="Size.Small" Style="font-size:15px;" />
+                        </button>
                     }
+                    <button type="button" class="odh-tree-icon-btn" title="Refresh file tree" @onclick="RefreshTree">
+                        <MudIcon Icon="@Icons.Material.Outlined.Refresh" Size="Size.Small" Style="font-size:15px;" />
+                    </button>
                 </div>
+            </div>
 
-                @foreach (var entry in _entries)
+            @if (_workspaces.Count > 1)
+            {
+                <div style="margin-bottom:8px;">
+                    <select class="odh-inline-select" style="width:100%; max-width:none;" value="@SessionState.ActiveWorkspace.Id"
+                            @onchange="OnWorkspaceChangedAsync" title="Switch Workspace">
+                        @foreach (var w in _workspaces)
+                        {
+                            <option value="@w.Id">@w.Owner / @w.Name</option>
+                        }
+                    </select>
+                </div>
+            }
+            else
+            {
+                <div style="display:flex; align-items:center; gap:6px; padding:4px 6px 8px; font-size:12px; color:#8a9bb0; font-weight:500;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:14px; color:#10b981; flex-shrink:0;" />
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@SessionState.ActiveWorkspace.Name</span>
+                </div>
+            }
+
+            <!-- Expandable Directory Tree -->
+            <div style="flex:1; overflow-y:auto; min-height:0;">
+                @if (_rootEntries.Count == 0)
                 {
-                    <div class="pa-2 rounded d-flex align-center gap-2"
-                         style="cursor:pointer; font-size:13px; background:@(_openFilePath == entry.RelativePath ? "#192332" : "transparent");"
-                         @onclick="@(() => OnEntryClickedAsync(entry))">
-                        <MudIcon Icon="@(entry.IsDirectory ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
-                                 Size="Size.Small" Style="font-size:15px; color:#8a9bb0;" />
-                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@entry.Name</span>
+                    <div style="font-size:12px; color:#5c6e84; padding:8px 6px;">No files found</div>
+                }
+                else
+                {
+                    <div class="odh-tree-list">
+                        @RenderTreeNodes(_rootEntries, depth: 0)
                     </div>
                 }
-            </MudPaper>
+            </div>
 
-            <!-- Monaco Editor Host -->
-            <MudPaper Elevation="1" Style="flex:1; min-width:0; overflow:hidden; background:#0b0d12;">
-                <div id="odh-monaco-host" style="width:100%; height:100%; min-height:420px;"></div>
-            </MudPaper>
-        </div>
+            <!-- Sidebar Footer -->
+            <div style="border-top:1px solid #202d3f; padding-top:8px; margin-top:8px; display:flex; align-items:center; justify-content:space-between;">
+                <label class="odh-enter-toggle" title="Show .git, bin, obj, node_modules">
+                    <input type="checkbox" checked="@_showIgnored" @onchange="OnShowIgnoredChanged" />
+                    <span>Show ignored</span>
+                </label>
+                <a href="/settings" style="color:#8a9bb0; text-decoration:none; font-size:12px; display:inline-flex; align-items:center; gap:4px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Style="font-size:14px;" />
+                    <span>Settings</span>
+                </a>
+            </div>
+        </aside>
+
+        <!-- Right Recessed Slate-Midnight Canvas: Toolbar + Monaco Editor -->
+        <section class="odh-canvas-frame">
+            <!-- Top Toolbar -->
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
+                <span style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; color:#eef3f8;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:15px; color:#10b981;" />
+                    @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
+                </span>
+
+                @if (!string.IsNullOrEmpty(_openFilePath))
+                {
+                    <span style="color:#5c6e84;">/</span>
+                    <span class="odh-editor-path-pill" title="@_openFilePath">@_openFilePath</span>
+                }
+
+                <div style="flex:1;"></div>
+
+                @if (!string.IsNullOrEmpty(_status))
+                {
+                    <span style="font-size:12px; color:@(_statusIsError ? "#fca5a5" : "#6ee7b7");">@_status</span>
+                }
+
+                <button type="button" class="odh-send-pill" title="Save file (Ctrl+S)"
+                        disabled="@string.IsNullOrEmpty(_openFilePath)" @onclick="SaveAsync">
+                    Save
+                </button>
+            </div>
+
+            <!-- Monaco Editor Host + Workspace-First Empty State -->
+            <div style="flex:1; min-height:0; position:relative; display:flex; background:#0a0f16;">
+                <div id="odh-monaco-host" style="flex:1; width:100%; height:100%; min-height:0;"></div>
+
+                @if (string.IsNullOrEmpty(_openFilePath))
+                {
+                    <div style="position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; background:radial-gradient(ellipse at top, rgba(16, 185, 129, 0.06), transparent 52%), var(--odh-canvas);">
+                        <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.1em; color:#10b981; font-weight:600; margin-bottom:8px;">
+                            @SessionState.ActiveWorkspace.Owner / @SessionState.ActiveWorkspace.Name
+                        </div>
+                        <h1 style="font-size:21px; font-weight:600; letter-spacing:-0.02em; color:#eef3f8; margin:0 0 8px;">
+                            Select a file to edit
+                        </h1>
+                        <p style="font-size:13px; color:#8a9bb0; margin:0; text-align:center; max-width:380px;">
+                            Expand folders in the explorer tree on the left to open a file. Press <code class="odh-md-code">Ctrl+S</code> to save changes.
+                        </p>
+                    </div>
+                }
+            </div>
+        </section>
     }
-</MudContainer>
+</div>
 
 @code {
     [Parameter] public bool IsActive { get; set; } = true;
@@ -73,15 +149,24 @@
     private bool _initialized;
     private bool _needsLayout;
     private string? _loadedWorkspaceId;
-    private string _currentDir = "";
-    private IReadOnlyList<WorkspaceEntry> _entries = [];
+    private IReadOnlyList<WorkspaceRecord> _workspaces = [];
+    private IReadOnlyList<WorkspaceEntry> _rootEntries = [];
+    private readonly HashSet<string> _expandedDirs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<WorkspaceEntry>> _childrenByDir = new(StringComparer.Ordinal);
+    private bool _showIgnored;
     private string? _openFilePath;
     private string? _status;
+    private bool _statusIsError;
+    private DotNetObjectReference<Editor>? _dotNetRef;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
+        _workspaces = await Workspaces.ListAsync();
+        if (SessionState.ActiveWorkspace is null && _workspaces.Count > 0)
+            SessionState.SetActiveWorkspace(_workspaces[0]);
+
         _loadedWorkspaceId = SessionState.ActiveWorkspace?.Id;
-        LoadEntries();
+        LoadRootEntries();
         _initialized = true;
     }
 
@@ -92,18 +177,14 @@
             var currentWsId = SessionState.ActiveWorkspace?.Id;
             if (!string.Equals(currentWsId, _loadedWorkspaceId, StringComparison.Ordinal))
             {
-                _loadedWorkspaceId = currentWsId;
-                _currentDir = "";
-                _openFilePath = null;
-                _status = null;
-                try { await JS.InvokeVoidAsync("openDevHubMonaco.dispose"); } catch { }
-                LoadEntries();
+                await ResetForWorkspaceChangeAsync(currentWsId);
             }
             else if (!_wasActive)
             {
+                _workspaces = await Workspaces.ListAsync();
                 if (!string.IsNullOrEmpty(_openFilePath))
                     _needsLayout = true;
-                LoadEntries();
+                RefreshTree();
             }
         }
         _wasActive = IsActive;
@@ -118,36 +199,185 @@
         }
     }
 
-    private void LoadEntries()
+    private RenderFragment RenderTreeNodes(IReadOnlyList<WorkspaceEntry> entries, int depth) => builder =>
     {
-        var ws = SessionState.ActiveWorkspace;
-        if (ws is null || !Directory.Exists(ws.LocalPath)) return;
-        _entries = FileService.ListEntries(ws.LocalPath, _currentDir);
+        var padLeft = 6 + depth * 14;
+        foreach (var entry in entries)
+        {
+            var isExpanded = entry.IsDirectory && _expandedDirs.Contains(entry.RelativePath);
+            var isSelected = !entry.IsDirectory && string.Equals(_openFilePath, entry.RelativePath, StringComparison.Ordinal);
+
+            builder.OpenElement(0, "div");
+            builder.SetKey(entry.RelativePath);
+            builder.AddAttribute(1, "class", isSelected ? "odh-tree-row active" : "odh-tree-row");
+            builder.AddAttribute(2, "style", $"padding-left:{padLeft}px;");
+            builder.AddAttribute(3, "title", entry.RelativePath);
+            builder.AddAttribute(4, "onclick", EventCallback.Factory.Create(this, () => OnEntryClickedAsync(entry)));
+
+            if (entry.IsDirectory)
+            {
+                builder.OpenElement(5, "span");
+                builder.AddAttribute(6, "class", isExpanded ? "odh-tree-chevron expanded" : "odh-tree-chevron");
+                builder.AddContent(7, "›");
+                builder.CloseElement();
+
+                builder.OpenComponent<MudIcon>(8);
+                builder.AddAttribute(9, nameof(MudIcon.Icon), isExpanded ? Icons.Material.Outlined.FolderOpen : Icons.Material.Outlined.Folder);
+                builder.AddAttribute(10, nameof(MudIcon.Size), Size.Small);
+                builder.AddAttribute(11, nameof(MudIcon.Style), $"font-size:15px; flex-shrink:0; color:{(isExpanded ? "#6ee7b7" : "#8a9bb0")};");
+                builder.CloseComponent();
+            }
+            else
+            {
+                builder.OpenElement(12, "span");
+                builder.AddAttribute(13, "style", "width:14px; flex-shrink:0;");
+                builder.CloseElement();
+
+                builder.OpenComponent<MudIcon>(14);
+                builder.AddAttribute(15, nameof(MudIcon.Icon), Icons.Material.Outlined.Description);
+                builder.AddAttribute(16, nameof(MudIcon.Size), Size.Small);
+                builder.AddAttribute(17, nameof(MudIcon.Style), $"font-size:15px; flex-shrink:0; color:{(isSelected ? "#6ee7b7" : "#8a9bb0")};");
+                builder.CloseComponent();
+            }
+
+            builder.OpenElement(18, "span");
+            builder.AddAttribute(19, "class", "odh-tree-name");
+            builder.AddContent(20, entry.Name);
+            builder.CloseElement();
+
+            builder.CloseElement();
+
+            if (isExpanded)
+            {
+                var children = _childrenByDir.TryGetValue(entry.RelativePath, out var cached) ? cached : [];
+                if (children.Count == 0)
+                {
+                    builder.OpenElement(21, "div");
+                    builder.AddAttribute(22, "style", $"padding:3px 8px 3px {padLeft + 28}px; font-size:11.5px; color:#5c6e84; font-style:italic;");
+                    builder.AddContent(23, "(empty)");
+                    builder.CloseElement();
+                }
+                else
+                {
+                    builder.AddContent(24, RenderTreeNodes(children, depth + 1));
+                }
+            }
+        }
+    };
+
+    private async Task OnWorkspaceChangedAsync(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+        var match = _workspaces.FirstOrDefault(w => w.Id == id);
+        if (match is null) return;
+        SessionState.SetActiveWorkspace(match);
+        await ResetForWorkspaceChangeAsync(match.Id);
     }
 
-    private void NavigateUp()
+    private async Task ResetForWorkspaceChangeAsync(string? newWorkspaceId)
     {
-        var idx = _currentDir.LastIndexOf('/');
-        _currentDir = idx > 0 ? _currentDir[..idx] : "";
-        LoadEntries();
+        _loadedWorkspaceId = newWorkspaceId;
+        _expandedDirs.Clear();
+        _childrenByDir.Clear();
+        _openFilePath = null;
+        _status = null;
+        _statusIsError = false;
+        try { await JS.InvokeVoidAsync("openDevHubMonaco.dispose"); } catch { }
+        LoadRootEntries();
+    }
+
+    private void LoadRootEntries()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || !Directory.Exists(ws.LocalPath))
+        {
+            _rootEntries = [];
+            return;
+        }
+        _rootEntries = FileService.ListEntries(ws.LocalPath, "", _showIgnored);
+    }
+
+    private void RefreshTree()
+    {
+        var ws = SessionState.ActiveWorkspace;
+        if (ws is null || !Directory.Exists(ws.LocalPath))
+        {
+            _rootEntries = [];
+            _childrenByDir.Clear();
+            return;
+        }
+
+        _rootEntries = FileService.ListEntries(ws.LocalPath, "", _showIgnored);
+        var stale = new List<string>();
+        foreach (var dir in _expandedDirs)
+        {
+            try
+            {
+                _childrenByDir[dir] = FileService.ListEntries(ws.LocalPath, dir, _showIgnored);
+            }
+            catch
+            {
+                stale.Add(dir);
+            }
+        }
+        foreach (var dir in stale)
+        {
+            _expandedDirs.Remove(dir);
+            _childrenByDir.Remove(dir);
+        }
+    }
+
+    private void CollapseAll()
+    {
+        _expandedDirs.Clear();
+    }
+
+    private void OnShowIgnoredChanged(ChangeEventArgs e)
+    {
+        _showIgnored = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        _childrenByDir.Clear();
+        RefreshTree();
     }
 
     private async Task OnEntryClickedAsync(WorkspaceEntry entry)
     {
-        if (entry.IsDirectory)
-        {
-            _currentDir = entry.RelativePath;
-            LoadEntries();
-            return;
-        }
-
         var ws = SessionState.ActiveWorkspace;
         if (ws is null) return;
 
-        var content = await FileService.ReadTextAsync(ws.LocalPath, entry.RelativePath);
-        _openFilePath = entry.RelativePath;
-        _status = null;
-        await JS.InvokeVoidAsync("openDevHubMonaco.openFile", "odh-monaco-host", entry.RelativePath, content);
+        if (entry.IsDirectory)
+        {
+            if (!_expandedDirs.Remove(entry.RelativePath))
+            {
+                _expandedDirs.Add(entry.RelativePath);
+                if (!_childrenByDir.ContainsKey(entry.RelativePath))
+                {
+                    _childrenByDir[entry.RelativePath] = FileService.ListEntries(ws.LocalPath, entry.RelativePath, _showIgnored);
+                }
+            }
+            return;
+        }
+
+        try
+        {
+            var content = await FileService.ReadTextAsync(ws.LocalPath, entry.RelativePath);
+            _openFilePath = entry.RelativePath;
+            _status = null;
+            _statusIsError = false;
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("openDevHubMonaco.openFile", "odh-monaco-host", entry.RelativePath, content, _dotNetRef);
+        }
+        catch (Exception ex)
+        {
+            _status = ex.Message;
+            _statusIsError = true;
+        }
+    }
+
+    [JSInvokable]
+    public async Task SaveFromShortcutAsync()
+    {
+        await SaveAsync();
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task SaveAsync()
@@ -155,13 +385,23 @@
         var ws = SessionState.ActiveWorkspace;
         if (ws is null || string.IsNullOrEmpty(_openFilePath)) return;
 
-        var updated = await JS.InvokeAsync<string>("openDevHubMonaco.getValue");
-        await FileService.SaveTextAsync(ws.LocalPath, _openFilePath, updated);
-        _status = $"Saved at {DateTime.Now:HH:mm:ss}";
+        try
+        {
+            var updated = await JS.InvokeAsync<string>("openDevHubMonaco.getValue");
+            await FileService.SaveTextAsync(ws.LocalPath, _openFilePath, updated);
+            _status = $"Saved at {DateTime.Now:HH:mm:ss}";
+            _statusIsError = false;
+        }
+        catch (Exception ex)
+        {
+            _status = ex.Message;
+            _statusIsError = true;
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         try { await JS.InvokeVoidAsync("openDevHubMonaco.dispose"); } catch { /* circuit may be closed */ }
+        _dotNetRef?.Dispose();
     }
 }

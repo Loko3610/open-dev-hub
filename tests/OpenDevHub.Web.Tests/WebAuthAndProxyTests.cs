@@ -211,6 +211,71 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.Null(OpenDevHub.Web.Services.HubSessionState.ResolveMainTab(path));
     }
 
+    [Fact]
+    public void ChatTimelineGrouper_KeepsFiveOrFewerToolCallsExpanded_AndCondensesMoreThanFive()
+    {
+        var fiveTools = Enumerable.Range(1, 5)
+            .Select(i => new OpenDevHub.Agents.AgentEvent(
+                OpenDevHub.Agents.AgentEventKind.ToolCallStarted,
+                "agy",
+                ToolName: "read_file",
+                ToolInput: $"{{\"Path\":\"/repo/File{i}.cs\"}}"))
+            .ToList();
+
+        var ungrouped = OpenDevHub.Web.Services.ChatTimelineGrouper.Group(fiveTools);
+        Assert.Equal(5, ungrouped.Count);
+        Assert.All(ungrouped, e => Assert.False(e.IsToolGroup));
+
+        var mixed = new List<OpenDevHub.Agents.AgentEvent>
+        {
+            new(OpenDevHub.Agents.AgentEventKind.TextDelta, "user", "Check the repo"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "run_command", ToolInput: "{\"CommandLine\":\"git status\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "run_command", ToolInput: "{\"CommandLine\":\"find src\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "read_file", ToolInput: "{\"Path\":\"Editor.razor\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "read_file", ToolInput: "{\"Path\":\"Chat.razor\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "read_file", ToolInput: "{\"Path\":\"obsidian.css\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "read_file", ToolInput: "{\"Path\":\"MainLayout.razor\"}"),
+            new(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "update_steps", ToolInput: "{\"steps\":[{\"title\":\"Inspect\",\"status\":\"done\"}]}"),
+            new(OpenDevHub.Agents.AgentEventKind.TextDelta, "agy", "Done inspecting.")
+        };
+
+        var grouped = OpenDevHub.Web.Services.ChatTimelineGrouper.Group(mixed);
+        Assert.Equal(4, grouped.Count);
+        Assert.False(grouped[0].IsToolGroup);
+        Assert.True(grouped[1].IsToolGroup);
+        Assert.Equal(1, grouped[1].StartIndex);
+        Assert.Equal(6, grouped[1].ToolGroup!.Count);
+        Assert.Equal("2 ran, 4 read", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatToolGroupBreakdown(grouped[1].ToolGroup!));
+        Assert.False(grouped[2].IsToolGroup); // update_steps stays a standalone plan card
+        Assert.False(grouped[3].IsToolGroup);
+    }
+
+    [Fact]
+    public void ChatTimelineGrouper_FormatsLiveActivityAndElapsedDuration()
+    {
+        var readEvt = new OpenDevHub.Agents.AgentEvent(
+            OpenDevHub.Agents.AgentEventKind.ToolCallStarted,
+            "agy",
+            ToolName: "read_file",
+            ToolInput: "{\"Path\":\"/repo/Chat.razor\"}");
+        Assert.Equal("@agy · Reading Chat.razor…", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatLiveActivity(readEvt));
+
+        var handoffEvt = new OpenDevHub.Agents.AgentEvent(
+            OpenDevHub.Agents.AgentEventKind.AgentHandoff,
+            "agy",
+            Text: "Audit",
+            TargetAgentHandle: "opencode");
+        Assert.Equal("Handing off to @opencode…", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatLiveActivity(handoffEvt));
+
+        var textEvt = new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.TextDelta, "agy", "Hi");
+        Assert.Equal("@agy · Responding…", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatLiveActivity(textEvt));
+
+        Assert.Equal("0s", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.Zero));
+        Assert.Equal("7s", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromSeconds(7)));
+        Assert.Equal("2m 05s", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromSeconds(125)));
+        Assert.Equal("1h 03m", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromMinutes(63)));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
 }

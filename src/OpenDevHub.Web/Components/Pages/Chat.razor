@@ -164,7 +164,7 @@
                     <span style="font-size:12.5px; color:#eef3f8; font-weight:600;">
                         Viewing agent: <span style="color:#6ee7b7;">@@@_focusedAgentHandle</span>
                     </span>
-                    <button type="button" class="odh-inline-select" style="color:#6ee7b7;" @onclick="@(() => _focusedAgentHandle = null)">
+                    <button type="button" class="odh-inline-select" style="color:#6ee7b7;" @onclick="ClearFocusedAgent">
                         ← Back to Main Chat
                     </button>
                 </div>
@@ -173,175 +173,178 @@
             <!-- Clean Conversation Thread -->
             <div id="odh-chat-scroll" style="flex:1; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
                 <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
-                    @foreach (var item in VisibleTimeline)
+                    @foreach (var entry in ChatTimelineGrouper.Group(VisibleTimeline))
                     {
-                        @if (item.Kind == AgentEventKind.AgentHandoff)
+                        @if (entry.IsToolGroup && entry.ToolGroup is { } toolGroup)
                         {
-                            <div style="align-self:stretch; font-size:12.5px; line-height:1.55; color:#6ee7b7; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.32); padding:9px 13px; border-radius:10px; cursor:pointer;"
-                                 title="Click to view @@@item.TargetAgentHandle's work"
-                                 @onclick="@(() => FocusAgent(item.TargetAgentHandle))">
-                                <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; font-weight:600; color:#10b981; margin-bottom:3px;">
-                                    <span>↪ @@@item.AgentHandle → @@@item.TargetAgentHandle</span>
-                                    <span style="font-weight:400; color:#6ee7b7;">View @@@item.TargetAgentHandle →</span>
-                                </div>
-                                <div style="color:#d6e2f0; white-space:pre-wrap; overflow-wrap:anywhere;">@item.Text</div>
+                            var groupKey = entry.StartIndex;
+                            var isExpanded = _expandedToolGroups.Contains(groupKey);
+                            var breakdown = ChatTimelineGrouper.FormatToolGroupBreakdown(toolGroup);
+                            <div class="odh-tool-group" @key="@($"tg-{groupKey}")">
+                                <button type="button" class="odh-tool-group-toggle @(isExpanded ? "expanded" : "")"
+                                        aria-expanded="@isExpanded"
+                                        @onclick="@(() => ToggleToolGroup(groupKey))">
+                                    <span class="odh-tool-group-chevron">›</span>
+                                    <span class="odh-tool-group-count">@toolGroup.Count tool calls</span>
+                                    @if (!string.IsNullOrEmpty(breakdown))
+                                    {
+                                        <span class="odh-tool-group-breakdown">· @breakdown</span>
+                                    }
+                                    <span class="odh-tool-group-action">@(isExpanded ? "Hide" : "Show")</span>
+                                </button>
+                                @if (isExpanded)
+                                {
+                                    <div class="odh-tool-group-list">
+                                        @foreach (var toolItem in toolGroup)
+                                        {
+                                            @RenderToolRow(toolItem)
+                                        }
+                                    </div>
+                                }
                             </div>
                         }
-                        else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
+                        else if (entry.Event is { } item)
                         {
-                            var steps = TryParsePlanSteps(item.ToolName, item.ToolInput);
-                            @if (steps is { Count: > 0 })
+                            @if (item.Kind == AgentEventKind.AgentHandoff)
                             {
-                                <div class="odh-steps-card">
-                                    @foreach (var step in steps)
+                                <div style="align-self:stretch; font-size:12.5px; line-height:1.55; color:#6ee7b7; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.32); padding:9px 13px; border-radius:10px; cursor:pointer;"
+                                     title="Click to view @@@item.TargetAgentHandle's work"
+                                     @onclick="@(() => FocusAgent(item.TargetAgentHandle))">
+                                    <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; font-weight:600; color:#10b981; margin-bottom:3px;">
+                                        <span>↪ @@@item.AgentHandle → @@@item.TargetAgentHandle</span>
+                                        <span style="font-weight:400; color:#6ee7b7;">View @@@item.TargetAgentHandle →</span>
+                                    </div>
+                                    <div style="color:#d6e2f0; white-space:pre-wrap; overflow-wrap:anywhere;">@item.Text</div>
+                                </div>
+                            }
+                            else if (item.Kind == AgentEventKind.ToolCallStarted || item.Kind == AgentEventKind.ToolCallCompleted)
+                            {
+                                var steps = ChatTimelineGrouper.TryParsePlanSteps(item.ToolName, item.ToolInput);
+                                @if (steps is { Count: > 0 })
+                                {
+                                    <div class="odh-steps-card">
+                                        @foreach (var step in steps)
+                                        {
+                                            var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
+                                            var isActive = step.Status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
+                                            <div class="odh-step-row @(isActive ? "active" : "")">
+                                                <MudIcon Icon="@(isDone ? Icons.Material.Outlined.CheckCircle : isActive ? Icons.Material.Outlined.Pending : Icons.Material.Outlined.RadioButtonUnchecked)"
+                                                         Size="Size.Small"
+                                                         Style="@($"font-size:15px; color:{(isDone ? "#6ee7b7" : isActive ? "#eef3f8" : "#5c6e84")};")" />
+                                                <span>@step.Title</span>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    @RenderToolRow(item)
+                                }
+                            }
+                            else if (item.AgentHandle == "user")
+                            {
+                                var (userText, userImgUrls) = SplitUserMessageImages(item.Text);
+                                <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; display:flex; flex-direction:column; gap:8px;">
+                                    @if (userImgUrls.Count > 0)
                                     {
-                                        var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
-                                        var isActive = step.Status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
-                                        <div class="odh-step-row @(isActive ? "active" : "")">
-                                            <MudIcon Icon="@(isDone ? Icons.Material.Outlined.CheckCircle : isActive ? Icons.Material.Outlined.Pending : Icons.Material.Outlined.RadioButtonUnchecked)"
-                                                     Size="Size.Small"
-                                                     Style="@($"font-size:15px; color:{(isDone ? "#6ee7b7" : isActive ? "#eef3f8" : "#5c6e84")};")" />
-                                            <span>@step.Title</span>
+                                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                            @foreach (var url in userImgUrls)
+                                            {
+                                                <a href="@url" target="_blank" rel="noopener noreferrer">
+                                                    <img src="@url" alt="Attached image" style="max-width:220px; max-height:160px; border-radius:8px; border:1px solid #2e4058; display:block;" />
+                                                </a>
+                                            }
                                         </div>
                                     }
+                                    @if (!string.IsNullOrWhiteSpace(userText))
+                                    {
+                                        <div style="white-space:pre-wrap;">@userText</div>
+                                    }
+                                </div>
+                            }
+                            else if (item.Kind == AgentEventKind.ThinkingDelta)
+                            {
+                                var trimmedStatus = item.Text?.Trim() ?? "";
+                                var lineCount = trimmedStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+                                <details style="align-self:stretch; border:1px solid #202d3f; border-radius:8px; background:#0a0f16; padding:6px 10px; font-size:12px; color:#8a9bb0;">
+                                    <summary style="cursor:pointer; user-select:none; color:#8a9bb0; font-size:11.5px;">
+                                        @@@item.AgentHandle · activity (@lineCount @(lineCount == 1 ? "line" : "lines"))
+                                    </summary>
+                                    <pre style="margin:6px 0 2px; max-height:240px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.45; color:#8a9bb0; white-space:pre-wrap; overflow-wrap:anywhere;">@trimmedStatus</pre>
+                                </details>
+                            }
+                            else if (item.Kind == AgentEventKind.Error)
+                            {
+                                <div style="align-self:flex-start; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:9px 12px; font-size:13px; line-height:1.5; max-width:100%;">
+                                    <div style="font-size:11px; color:#f87171; margin-bottom:3px;">@@@item.AgentHandle · error</div>
+                                    <div style="white-space:pre-wrap;">@item.Text?.Trim()</div>
                                 </div>
                             }
                             else
                             {
-                                var (verb, target) = FormatToolSummary(item.ToolName, item.ToolInput);
-                                <details class="odh-tool-row">
-                                    <summary class="odh-tool-summary">
-                                        <span class="odh-tool-verb">@verb</span>
-                                        @if (!string.IsNullOrWhiteSpace(target))
+                                var msgIdx = _timeline.IndexOf(item);
+                                <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; width:100%;">
+                                    <div style="font-size:11.5px; color:#8b8b96; margin-bottom:4px;">✦ @@@item.AgentHandle</div>
+                                    @foreach (var seg in ChatMessageFormatter.ParseSegments(item.Text))
+                                    {
+                                        @if (seg.Kind == ChatSegmentKind.Markdown)
                                         {
-                                            <span class="odh-tool-target">@target</span>
+                                            <div>@((MarkupString)seg.Content)</div>
                                         }
-                                        <span class="odh-tool-chevron">›</span>
-                                    </summary>
-                                    <div class="odh-tool-body">
-                                        @if (!string.IsNullOrWhiteSpace(item.ToolInput))
+                                        else if (seg.Kind == ChatSegmentKind.Choices && seg.Questions is { Count: > 0 } qs)
                                         {
-                                            <pre>@item.ToolInput</pre>
+                                            var cardKey = $"{msgIdx}:{seg.Content.GetHashCode()}";
+                                            var answered = _answeredChoices.Contains(cardKey);
+                                            <div class="odh-choices-card" style="@(answered ? "opacity:0.6;" : "")">
+                                                @for (var qi = 0; qi < qs.Count; qi++)
+                                                {
+                                                    var q = qs[qi];
+                                                    var qKey = $"{cardKey}:{qi}";
+                                                    <div>
+                                                        <div style="font-size:13px; font-weight:600; color:#eef3f8; margin-bottom:6px;">
+                                                            @q.Question
+                                                            @if (q.Multi)
+                                                            {
+                                                                <span style="font-size:11px; color:#8a9bb0; font-weight:400; margin-left:6px;">(select all that apply)</span>
+                                                            }
+                                                        </div>
+                                                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                                            @foreach (var opt in q.Options)
+                                                            {
+                                                                var isSelected = IsChoiceSelected(qKey, opt);
+                                                                <button type="button" class="odh-choice-btn @(isSelected ? "selected" : "")"
+                                                                        disabled="@(answered || _isRunning)"
+                                                                        @onclick="@(() => ToggleChoice(qKey, opt, q.Multi))">
+                                                                    @opt
+                                                                </button>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                                @if (!answered)
+                                                {
+                                                    <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                                        <input type="text" placeholder="Optional note or custom answer…"
+                                                               value="@GetChoiceWriteIn(cardKey)"
+                                                               @oninput="@(e => _choiceWriteIns[cardKey] = e.Value?.ToString() ?? "")"
+                                                               style="flex:1; background:#0a0f16; border:1px solid #202d3f; border-radius:7px; padding:6px 9px; color:#eef3f8; font-size:12.5px; outline:none;" />
+                                                        <button type="button" class="odh-send-pill" disabled="@_isRunning"
+                                                                @onclick="@(() => SubmitChoicesAsync(cardKey, qs))">Send Answer</button>
+                                                    </div>
+                                                }
+                                            </div>
                                         }
-                                        @if (!string.IsNullOrWhiteSpace(item.Text))
+                                        else if (seg.Kind == ChatSegmentKind.HtmlMockup)
                                         {
-                                            <pre style="border-top:1px solid #202d3f; padding-top:6px; margin-top:6px;">@item.Text</pre>
+                                            <div style="border:1px solid #202d3f; border-radius:10px; overflow:hidden; margin:8px 0; background:#0a0f16;">
+                                                <div style="padding:6px 10px; font-size:11px; color:#8a9bb0; border-bottom:1px solid #202d3f;">HTML Preview</div>
+                                                <iframe sandbox="allow-scripts" srcdoc="@seg.Content" style="width:100%; height:420px; border:none; background:#fff;"></iframe>
+                                            </div>
                                         }
-                                    </div>
-                                </details>
+                                    }
+                                </div>
                             }
                         }
-                        else if (item.AgentHandle == "user")
-                        {
-                            var (userText, userImgUrls) = SplitUserMessageImages(item.Text);
-                            <div style="align-self:flex-end; background:#1b1b22; border:1px solid #2a2a35; color:#f2f2f5; border-radius:14px; padding:10px 14px; max-width:78%; font-size:14px; line-height:1.5; display:flex; flex-direction:column; gap:8px;">
-                                @if (userImgUrls.Count > 0)
-                                {
-                                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                                        @foreach (var url in userImgUrls)
-                                        {
-                                            <a href="@url" target="_blank" rel="noopener noreferrer">
-                                                <img src="@url" alt="Attached image" style="max-width:220px; max-height:160px; border-radius:8px; border:1px solid #2e4058; display:block;" />
-                                            </a>
-                                        }
-                                    </div>
-                                }
-                                @if (!string.IsNullOrWhiteSpace(userText))
-                                {
-                                    <div style="white-space:pre-wrap;">@userText</div>
-                                }
-                            </div>
-                        }
-                        else if (item.Kind == AgentEventKind.ThinkingDelta)
-                        {
-                            var trimmedStatus = item.Text?.Trim() ?? "";
-                            var lineCount = trimmedStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
-                            <details style="align-self:stretch; border:1px solid #202d3f; border-radius:8px; background:#0a0f16; padding:6px 10px; font-size:12px; color:#8a9bb0;">
-                                <summary style="cursor:pointer; user-select:none; color:#8a9bb0; font-size:11.5px;">
-                                    @@@item.AgentHandle · activity (@lineCount @(lineCount == 1 ? "line" : "lines"))
-                                </summary>
-                                <pre style="margin:6px 0 2px; max-height:240px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.45; color:#8a9bb0; white-space:pre-wrap; overflow-wrap:anywhere;">@trimmedStatus</pre>
-                            </details>
-                        }
-                        else if (item.Kind == AgentEventKind.Error)
-                        {
-                            <div style="align-self:flex-start; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:9px 12px; font-size:13px; line-height:1.5; max-width:100%;">
-                                <div style="font-size:11px; color:#f87171; margin-bottom:3px;">@@@item.AgentHandle · error</div>
-                                <div style="white-space:pre-wrap;">@item.Text?.Trim()</div>
-                            </div>
-                        }
-                        else
-                        {
-                            var msgIdx = _timeline.IndexOf(item);
-                            <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; width:100%;">
-                                <div style="font-size:11.5px; color:#8b8b96; margin-bottom:4px;">✦ @@@item.AgentHandle</div>
-                                @foreach (var seg in ChatMessageFormatter.ParseSegments(item.Text))
-                                {
-                                    @if (seg.Kind == ChatSegmentKind.Markdown)
-                                    {
-                                        <div>@((MarkupString)seg.Content)</div>
-                                    }
-                                    else if (seg.Kind == ChatSegmentKind.Choices && seg.Questions is { Count: > 0 } qs)
-                                    {
-                                        var cardKey = $"{msgIdx}:{seg.Content.GetHashCode()}";
-                                        var answered = _answeredChoices.Contains(cardKey);
-                                        <div class="odh-choices-card" style="@(answered ? "opacity:0.6;" : "")">
-                                            @for (var qi = 0; qi < qs.Count; qi++)
-                                            {
-                                                var q = qs[qi];
-                                                var qKey = $"{cardKey}:{qi}";
-                                                <div>
-                                                    <div style="font-size:13px; font-weight:600; color:#eef3f8; margin-bottom:6px;">
-                                                        @q.Question
-                                                        @if (q.Multi)
-                                                        {
-                                                            <span style="font-size:11px; color:#8a9bb0; font-weight:400; margin-left:6px;">(select all that apply)</span>
-                                                        }
-                                                    </div>
-                                                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                                                        @foreach (var opt in q.Options)
-                                                        {
-                                                            var isSelected = IsChoiceSelected(qKey, opt);
-                                                            <button type="button" class="odh-choice-btn @(isSelected ? "selected" : "")"
-                                                                    disabled="@(answered || _isRunning)"
-                                                                    @onclick="@(() => ToggleChoice(qKey, opt, q.Multi))">
-                                                                @opt
-                                                            </button>
-                                                        }
-                                                    </div>
-                                                </div>
-                                            }
-                                            @if (!answered)
-                                            {
-                                                <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
-                                                    <input type="text" placeholder="Optional note or custom answer…"
-                                                           value="@GetChoiceWriteIn(cardKey)"
-                                                           @oninput="@(e => _choiceWriteIns[cardKey] = e.Value?.ToString() ?? "")"
-                                                           style="flex:1; background:#0a0f16; border:1px solid #202d3f; border-radius:7px; padding:6px 9px; color:#eef3f8; font-size:12.5px; outline:none;" />
-                                                    <button type="button" class="odh-send-pill" disabled="@_isRunning"
-                                                            @onclick="@(() => SubmitChoicesAsync(cardKey, qs))">Send Answer</button>
-                                                </div>
-                                            }
-                                        </div>
-                                    }
-                                    else if (seg.Kind == ChatSegmentKind.HtmlMockup)
-                                    {
-                                        <div style="border:1px solid #202d3f; border-radius:10px; overflow:hidden; margin:8px 0; background:#0a0f16;">
-                                            <div style="padding:6px 10px; font-size:11px; color:#8a9bb0; border-bottom:1px solid #202d3f;">HTML Preview</div>
-                                            <iframe sandbox="allow-scripts" srcdoc="@seg.Content" style="width:100%; height:420px; border:none; background:#fff;"></iframe>
-                                        </div>
-                                    }
-                                }
-                            </div>
-                        }
-                    }
-
-                    @if (_isRunning && _pendingApproval is null)
-                    {
-                        <div class="odh-working-indicator">
-                            <span class="odh-pulse-dot"></span>
-                            <span>@(_workingStatusLabel)</span>
-                        </div>
                     }
 
                     @if (_pendingApproval is not null)
@@ -361,9 +364,22 @@
             </div>
         }
 
-        <!-- 2-Tier Floating Composer Dock (matching screenshot) -->
+        <!-- 2-Tier Floating Composer Dock with Expanding Top Activity Tray -->
         <div style="padding:0 16px;">
-            <div class="odh-composer-outer">
+            <div class="odh-composer-dock">
+                <div class="odh-activity-tray @(_isRunning ? "open" : "")" aria-live="polite" aria-hidden="@(!_isRunning)">
+                    <div class="odh-activity-tray-clip">
+                        <div class="odh-activity-tray-bar @(_pendingApproval is not null ? "approval" : _isStartingTurn ? "starting" : "")">
+                            <div class="odh-activity-tray-main">
+                                <span class="odh-activity-dot"></span>
+                                <span class="odh-activity-label">@_workingStatusLabel</span>
+                            </div>
+                            <span class="odh-activity-timer">@_elapsedLabel</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="odh-composer-outer">
                 <!-- Top Context Row: Host · Project · Checkout · Mode -->
                 <div class="odh-context-bar">
                     <span style="display:inline-flex;align-items:center;gap:5px;">
@@ -496,6 +512,7 @@
                     </div>
                 </div>
             </div>
+            </div>
         </div>
     </section>
 
@@ -509,7 +526,7 @@
                     @if (!string.IsNullOrEmpty(_focusedAgentHandle))
                     {
                         <button type="button" style="background:none; border:none; color:#6ee7b7; cursor:pointer; font-size:11px; padding:0;"
-                                @onclick="@(() => _focusedAgentHandle = null)">Main</button>
+                                @onclick="ClearFocusedAgent">Main</button>
                     }
                     <span style="font-size:11px; color:@(_isRunning ? "#2dd4bf" : "#5e5e69");">● @(_isRunning ? "Active" : "Idle")</span>
                 </div>
@@ -595,12 +612,17 @@
     private string _prompt = "";
     private bool _enterSends = true;
     private bool _isRunning;
+    private bool _isStartingTurn;
     private string _workingStatusLabel = "Agent is working…";
+    private string _elapsedLabel = "0s";
+    private DateTimeOffset _turnStartedAt;
+    private CancellationTokenSource? _elapsedTimerCts;
     private readonly List<AttachedImage> _attachedImages = [];
     private DotNetObjectReference<Chat>? _dotNetRef;
     private readonly Dictionary<string, HashSet<string>> _choiceSelections = new();
     private readonly Dictionary<string, string> _choiceWriteIns = new();
     private readonly HashSet<string> _answeredChoices = new();
+    private readonly HashSet<int> _expandedToolGroups = new();
     private CancellationTokenSource? _turnCts;
     private ToolApprovalRequest? _pendingApproval;
     private TaskCompletionSource<bool>? _approvalTcs;
@@ -626,7 +648,16 @@
     private void FocusAgent(string? handle)
     {
         if (!string.IsNullOrWhiteSpace(handle))
+        {
             _focusedAgentHandle = handle;
+            _expandedToolGroups.Clear();
+        }
+    }
+
+    private void ClearFocusedAgent()
+    {
+        _focusedAgentHandle = null;
+        _expandedToolGroups.Clear();
     }
 
     private void ToggleFocusAgent(string handle)
@@ -634,7 +665,39 @@
         _focusedAgentHandle = string.Equals(_focusedAgentHandle, handle, StringComparison.OrdinalIgnoreCase)
             ? null
             : handle;
+        _expandedToolGroups.Clear();
     }
+
+    private void ToggleToolGroup(int groupKey)
+    {
+        if (!_expandedToolGroups.Add(groupKey))
+            _expandedToolGroups.Remove(groupKey);
+    }
+
+    private RenderFragment RenderToolRow(AgentEvent item) => __builder =>
+    {
+        var (verb, target) = ChatTimelineGrouper.FormatToolSummary(item.ToolName, item.ToolInput);
+        <details class="odh-tool-row">
+            <summary class="odh-tool-summary">
+                <span class="odh-tool-verb">@verb</span>
+                @if (!string.IsNullOrWhiteSpace(target))
+                {
+                    <span class="odh-tool-target">@target</span>
+                }
+                <span class="odh-tool-chevron">›</span>
+            </summary>
+            <div class="odh-tool-body">
+                @if (!string.IsNullOrWhiteSpace(item.ToolInput))
+                {
+                    <pre>@item.ToolInput</pre>
+                }
+                @if (!string.IsNullOrWhiteSpace(item.Text))
+                {
+                    <pre style="border-top:1px solid #202d3f; padding-top:6px; margin-top:6px;">@item.Text</pre>
+                }
+            </div>
+        </details>
+    };
 
     private string PermissionSelectValue => _permissionOverride switch
     {
@@ -723,7 +786,48 @@
     private Task TriggerImagePickerAsync() =>
         JS.InvokeVoidAsync("openDevHubChat.triggerFilePicker", "odh-chat-image-input").AsTask();
 
-    public void Dispose() => _dotNetRef?.Dispose();
+    public void Dispose()
+    {
+        StopElapsedTimer();
+        _dotNetRef?.Dispose();
+    }
+
+    private void StartElapsedTimer()
+    {
+        StopElapsedTimer();
+        _turnStartedAt = DateTimeOffset.UtcNow;
+        _elapsedLabel = "0s";
+        var cts = new CancellationTokenSource();
+        _elapsedTimerCts = cts;
+        _ = RunElapsedTimerAsync(cts.Token);
+    }
+
+    private async Task RunElapsedTimerAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                var next = ChatTimelineGrouper.FormatElapsed(DateTimeOffset.UtcNow - _turnStartedAt);
+                if (next != _elapsedLabel)
+                {
+                    _elapsedLabel = next;
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void StopElapsedTimer()
+    {
+        if (_elapsedTimerCts is null) return;
+        try { _elapsedTimerCts.Cancel(); } catch { }
+        _elapsedTimerCts.Dispose();
+        _elapsedTimerCts = null;
+    }
 
     private void OnAgentSelectChanged(ChangeEventArgs e)
     {
@@ -821,6 +925,7 @@
         _session = session;
         _activeWorkspace = ws;
         _focusedAgentHandle = null;
+        _expandedToolGroups.Clear();
         if (ws is not null) SessionState.SetActiveWorkspace(ws);
         _activity.ResetForNewTurn();
         await RefreshGitBranchAsync();
@@ -849,10 +954,15 @@
         var targetHandle = !string.IsNullOrWhiteSpace(_selectedAgentHandle)
             ? _selectedAgentHandle
             : CurrentTargetProfile?.Handle ?? "agent";
-        _workingStatusLabel = $"@{targetHandle} is thinking & working…";
+        var targetName = CurrentTargetProfile is { Name.Length: > 0 } profile
+            ? profile.Name
+            : $"@{targetHandle}";
+        _isStartingTurn = true;
+        _workingStatusLabel = $"Starting {targetName}…";
         _activity.ApplyEvent(new AgentEvent(AgentEventKind.ThinkingDelta, targetHandle, "Starting…"));
 
         _isRunning = true;
+        StartElapsedTimer();
         _turnCts = new CancellationTokenSource();
         StateHasChanged();
         try { await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll"); } catch { }
@@ -875,12 +985,8 @@
                 cancellationToken: _turnCts.Token))
             {
                 _activity.ApplyEvent(evt);
-                _workingStatusLabel = evt.Kind switch
-                {
-                    AgentEventKind.ToolCallStarted => $"@{evt.AgentHandle} is running {evt.ToolName}…",
-                    AgentEventKind.AgentHandoff => $"Handing off to @{evt.TargetAgentHandle}…",
-                    _ => $"@{evt.AgentHandle} is responding…"
-                };
+                _isStartingTurn = false;
+                _workingStatusLabel = ChatTimelineGrouper.FormatLiveActivity(evt);
                 if (evt.Kind != AgentEventKind.Completed)
                     AppendToTimeline(evt);
                 StateHasChanged();
@@ -902,6 +1008,8 @@
         }
         finally
         {
+            StopElapsedTimer();
+            _isStartingTurn = false;
             _isRunning = false;
             _turnCts?.Dispose();
             _turnCts = null;
@@ -913,6 +1021,8 @@
     private async Task<bool> RequestApprovalAsync(ToolApprovalRequest request, CancellationToken ct)
     {
         _pendingApproval = request;
+        _isStartingTurn = false;
+        _workingStatusLabel = $"Waiting for approval (@{request.AgentHandle} · {request.ToolName})…";
         _activity.MarkWaitingApproval(request);
         _approvalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         await InvokeAsync(StateHasChanged);
@@ -951,76 +1061,6 @@
             return;
         }
         _timeline.Add(evt);
-    }
-
-    private sealed record PlanStepItem(string Title, string Status);
-
-    private static IReadOnlyList<PlanStepItem>? TryParsePlanSteps(string? toolName, string? toolInput)
-    {
-        if (!string.Equals(toolName, "update_steps", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(toolInput))
-            return null;
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(toolInput);
-            if (!doc.RootElement.TryGetProperty("steps", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array)
-                return null;
-            var list = new List<PlanStepItem>();
-            foreach (var el in arr.EnumerateArray())
-            {
-                var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
-                var status = el.TryGetProperty("status", out var s) ? s.GetString() : "pending";
-                if (!string.IsNullOrWhiteSpace(title))
-                    list.Add(new PlanStepItem(title, status ?? "pending"));
-            }
-            return list;
-        }
-        catch { return null; }
-    }
-
-    private static (string Verb, string Target) FormatToolSummary(string? toolName, string? toolInput)
-    {
-        var name = toolName?.Trim() ?? "tool";
-        var verb = name.ToLowerInvariant() switch
-        {
-            "read_file" or "view_file" => "Read",
-            "edit_file" or "replace_file_content" or "multi_replace_file_content" => "Edited",
-            "write_file" or "write_to_file" => "Created",
-            "run_command" or "run_shell" => "Ran",
-            "list_files" or "list_dir" => "Listed",
-            "search_files" or "grep_search" or "find_by_name" => "Searched",
-            "search_web" => "Searched web",
-            _ => name.Replace('_', ' ')
-        };
-
-        var target = "";
-        if (!string.IsNullOrWhiteSpace(toolInput))
-        {
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(toolInput);
-                var root = doc.RootElement;
-                if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
-                {
-                    foreach (var key in new[] { "toolSummary", "Path", "path", "CommandLine", "command", "query", "TargetFile", "DirectoryPath" })
-                    {
-                        if (root.TryGetProperty(key, out var val) && val.ValueKind == System.Text.Json.JsonValueKind.String)
-                        {
-                            var s = val.GetString() ?? "";
-                            if (key is "Path" or "path" or "TargetFile")
-                                s = Path.GetFileName(s);
-                            target = s.Length > 72 ? s[..69] + "…" : s;
-                            break;
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                target = toolInput.Length > 72 ? toolInput[..69] + "…" : toolInput;
-            }
-        }
-
-        return (verb, target);
     }
 
     private bool IsChoiceSelected(string qKey, string option) =>
