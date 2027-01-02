@@ -329,6 +329,18 @@ public static class BuiltInModules
             AuthHint: "gh auth login && gh auth setup-git"),
 
         new(
+            Id: "glab",
+            Name: "GitLab CLI (glab)",
+            Description: "Official GitLab CLI for listing/cloning repos, merge requests, and CI pipelines.",
+            Category: ModuleCategory.Infrastructure,
+            DetectCommand: "export PATH=\"$HOME/.local/bin:$PATH\"; glab --version 2>/dev/null | head -n1",
+            InstallScript: """
+                set -Eeuo pipefail
+                curl -fsSL https://gitlab.com/gitlab-org/cli/-/raw/main/scripts/install.sh | sudo sh
+                """,
+            AuthHint: "glab auth login"),
+
+        new(
             Id: "caddy",
             Name: "Caddy HTTPS Proxy",
             Description: "Automatic HTTPS reverse proxy in front of Open Dev Hub.",

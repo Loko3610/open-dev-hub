@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using OpenDevHub.Git;
+using OpenDevHub.Security;
 using Xunit;
 
 namespace OpenDevHub.Git.Tests;
@@ -199,6 +200,128 @@ public sealed class GitModuleTests : IDisposable
         Assert.Equal("service", r3);
 
         Assert.False(GitOperationsService.TryParseRemoteOwnerRepo("not-a-remote", out _, out _));
+    }
+
+    [Fact]
+    public async Task RemoteRepoDiscovery_DiscoversFromGhAndGlabClisAndDeduplicates()
+    {
+        const string ghApiJson = """
+            [
+              {
+                "id": 101,
+                "name": "open-dev-hub",
+                "full_name": "Loko3610/open-dev-hub",
+                "owner": { "login": "Loko3610" },
+                "clone_url": "https://github.com/Loko3610/open-dev-hub.git",
+                "default_branch": "main",
+                "private": false,
+                "description": "Hub repo",
+                "updated_at": "2027-01-02T10:00:00Z"
+              }
+            ]
+            """;
+
+        const string glabApiJson = """
+            [
+              {
+                "id": 55,
+                "path": "backend-api",
+                "path_with_namespace": "team/backend-api",
+                "http_url_to_repo": "https://gitlab.com/team/backend-api.git",
+                "default_branch": "main",
+                "visibility": "private",
+                "description": "Internal API",
+                "last_activity_at": "2027-01-02T12:00:00Z"
+              }
+            ]
+            """;
+
+        var vault = new MasterVaultService(Path.Combine(_tempDir, "vault.db"));
+        await vault.InitializeAsync("master-pass-123");
+        await vault.SetSecretAsync(SecretCategory.GitProvider, "github", "GitHub PAT", "ghp_vault");
+
+        using var ghHttp = new HttpClient(new QueueHttpHandler([ghApiJson, ghApiJson]));
+        using var glHttp = new HttpClient(new QueueHttpHandler([]));
+        var cli = new FakeCliCommandRunner(new Dictionary<string, GitCommandResult>
+        {
+            ["gh auth token"] = new(0, "gho_cli_token\n", ""),
+            ["glab api projects?membership=true&simple=true&per_page=100&order_by=last_activity_at"] = new(0, glabApiJson, "")
+        });
+
+        var svc = new RemoteRepoDiscoveryService(
+            new GitHubProviderClient(ghHttp),
+            new GitLabProviderClient(glHttp),
+            vault,
+            cli);
+
+        var result = await svc.DiscoverAsync();
+
+        Assert.Empty(result.Errors);
+        // Deduplicated: Loko3610/open-dev-hub appears once despite being in both gh CLI and Vault
+        Assert.Equal(2, result.Repositories.Count);
+        // Sorted by UpdatedAt descending: GitLab repo (12:00) before GitHub repo (10:00)
+        Assert.Equal("team/backend-api", result.Repositories[0].Repository.FullName);
+        Assert.Equal(RemoteRepoDiscoveryService.SourceGitLabCli, result.Repositories[0].SourceId);
+        Assert.Equal("Loko3610/open-dev-hub", result.Repositories[1].Repository.FullName);
+        Assert.Equal(RemoteRepoDiscoveryService.SourceGitHubCli, result.Repositories[1].SourceId);
+
+        var cliToken = await svc.ResolveCloneTokenAsync(GitProviderKind.GitHub, RemoteRepoDiscoveryService.SourceGitHubCli);
+        Assert.Equal("gho_cli_token", cliToken);
+    }
+
+    [Fact]
+    public async Task RemoteRepoDiscovery_FallsBackToGhRepoListWhenAuthTokenMissing()
+    {
+        const string ghRepoListJson = """
+            [
+              {
+                "name": "cli-only-repo",
+                "owner": { "login": "devuser" },
+                "nameWithOwner": "devuser/cli-only-repo",
+                "url": "https://github.com/devuser/cli-only-repo",
+                "defaultBranchRef": { "name": "main" },
+                "isPrivate": true,
+                "description": "Listed via gh repo list",
+                "updatedAt": "2027-01-01T08:00:00Z"
+              }
+            ]
+            """;
+
+        var vault = new MasterVaultService(Path.Combine(_tempDir, "vault2.db"));
+        using var ghHttp = new HttpClient(new QueueHttpHandler([]));
+        using var glHttp = new HttpClient(new QueueHttpHandler([]));
+        var cli = new FakeCliCommandRunner(new Dictionary<string, GitCommandResult>
+        {
+            ["gh auth token"] = new(1, "", "not supported"),
+            ["gh repo list --limit 100 --json name,owner,nameWithOwner,url,defaultBranchRef,isPrivate,description,updatedAt"] = new(0, ghRepoListJson, ""),
+            ["glab api projects?membership=true&simple=true&per_page=100&order_by=last_activity_at"] = new(-1, "", "not found")
+        });
+
+        var svc = new RemoteRepoDiscoveryService(
+            new GitHubProviderClient(ghHttp),
+            new GitLabProviderClient(glHttp),
+            vault,
+            cli);
+
+        var result = await svc.DiscoverAsync();
+
+        Assert.Single(result.Repositories);
+        Assert.Equal("devuser/cli-only-repo", result.Repositories[0].Repository.FullName);
+        Assert.Equal("https://github.com/devuser/cli-only-repo.git", result.Repositories[0].Repository.CloneUrl);
+        Assert.True(result.Repositories[0].Repository.IsPrivate);
+        Assert.Contains(result.Sources, s => s.Id == RemoteRepoDiscoveryService.SourceGitHubCli && s.IsAvailable);
+        Assert.Contains(result.Sources, s => s.Id == RemoteRepoDiscoveryService.SourceGitLabCli && !s.IsAvailable);
+    }
+
+    private sealed class FakeCliCommandRunner(IReadOnlyDictionary<string, GitCommandResult> responses) : ICliCommandRunner
+    {
+        public Task<GitCommandResult> RunAsync(string fileName, IReadOnlyList<string> args, CancellationToken cancellationToken = default)
+        {
+            var key = $"{fileName} {string.Join(' ', args)}";
+            return Task.FromResult(responses.TryGetValue(key, out var res)
+                ? res
+                : new GitCommandResult(-1, "", $"No stub for '{key}'"));
+        }
     }
 
     private static void RunProcess(string file, string[] args, string cwd)

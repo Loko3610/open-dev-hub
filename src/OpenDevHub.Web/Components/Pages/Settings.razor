@@ -11,6 +11,7 @@
 @inject IProcessRunner ProcessRunner
 @inject WorkspaceRegistry Workspaces
 @inject GitOperationsService GitOps
+@inject RemoteRepoDiscoveryService RepoDiscovery
 @inject HubSessionState SessionState
 @inject IJSRuntime JS
 
@@ -45,7 +46,7 @@
                 </span>
             </div>
 
-            <div class="odh-session-row @(_activeTab == "workspaces" ? "active" : "")" @onclick="@(() => _activeTab = "workspaces")">
+            <div class="odh-session-row @(_activeTab == "workspaces" ? "active" : "")" @onclick="OpenWorkspacesTabAsync">
                 <span style="display:inline-flex; align-items:center; gap:8px;">
                     <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" Style="font-size:16px;" />
                     <span>Workspaces</span>
@@ -400,10 +401,156 @@
             }
             else if (_activeTab == "workspaces")
             {
+                <!-- Import from connected Git CLIs (gh, glab) or Vault tokens -->
                 <div class="odh-agent-card" style="padding:16px; gap:12px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                         <div>
-                            <div style="font-size:15px; font-weight:600; color:#eef3f8;">Clone Repository</div>
+                            <div style="font-size:15px; font-weight:600; color:#eef3f8;">Import from Git Provider</div>
+                            <div style="font-size:12px; color:#8a9bb0;">Lists repositories from signed-in CLIs (<code>gh</code>, <code>glab</code>) or GitHub/GitLab tokens saved in Vault.</div>
+                        </div>
+                        <button class="odh-inline-select" style="padding:6px 11px;" disabled="@_isLoadingRemoteRepos" @onclick="LoadRemoteReposAsync">
+                            @(_isLoadingRemoteRepos ? "Loading…" : "Refresh Repos")
+                        </button>
+                    </div>
+
+                    @if (_remoteSources.Count > 0)
+                    {
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            @foreach (var src in _remoteSources)
+                            {
+                                var pillBg = src.IsAvailable ? "rgba(16,185,129,0.14)" : "#131b26";
+                                var pillFg = src.IsAvailable ? "#6ee7b7" : "#8a9bb0";
+                                var pillBorder = src.IsAvailable ? "rgba(16,185,129,0.35)" : "#202d3f";
+                                <span style="font-size:11.5px; padding:3px 9px; border-radius:999px; background:@pillBg; color:@pillFg; border:1px solid @pillBorder;">
+                                    @src.DisplayName@(!string.IsNullOrWhiteSpace(src.Detail) ? $" · {src.Detail}" : "")
+                                </span>
+                            }
+                        </div>
+                    }
+
+                    @if (_remoteDiscoveryErrors.Count > 0)
+                    {
+                        <div style="font-size:12px; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.3); border-radius:8px; padding:8px 10px;">
+                            @foreach (var err in _remoteDiscoveryErrors)
+                            {
+                                <div>@err</div>
+                            }
+                        </div>
+                    }
+
+                    @if (_isLoadingRemoteRepos && _remoteRepos.Count == 0)
+                    {
+                        <div style="font-size:12.5px; color:#8a9bb0; padding:8px 0;">Discovering repositories from connected providers…</div>
+                    }
+                    else if (_remoteRepos.Count == 0)
+                    {
+                        <div style="background:#0a0f16; border:1px solid #202d3f; border-radius:9px; padding:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                            <div style="font-size:12.5px; color:#8a9bb0;">
+                                No signed-in Git providers found yet. Install &amp; sign in to <code>gh</code> / <code>glab</code> or save a GitHub/GitLab token in Vault.
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button class="odh-inline-select" style="padding:5px 10px; color:#38bdf8;" @onclick="@(() => _activeTab = "environments")">
+                                    Environments (gh / glab)
+                                </button>
+                                <button class="odh-inline-select" style="padding:5px 10px; color:#6ee7b7;" @onclick="@(() => _activeTab = "credentials")">
+                                    Credentials &amp; Vault
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div style="flex:1; min-width:220px;">
+                                <MudTextField @bind-Value="_remoteRepoSearch"
+                                              Immediate="true"
+                                              Placeholder="Filter repositories by owner, name, or description…"
+                                              Variant="Variant.Outlined"
+                                              Margin="Margin.Dense" />
+                            </div>
+                            @if (_remoteRepos.Select(r => r.Repository.Provider).Distinct().Count() > 1)
+                            {
+                                <div style="display:flex; gap:4px;">
+                                    <button class="@(_remoteProviderFilter is null ? "odh-send-pill" : "odh-inline-select")"
+                                            style="padding:5px 10px; font-size:12px;"
+                                            @onclick="@(() => _remoteProviderFilter = null)">All (@_remoteRepos.Count)</button>
+                                    <button class="@(_remoteProviderFilter == GitProviderKind.GitHub ? "odh-send-pill" : "odh-inline-select")"
+                                            style="padding:5px 10px; font-size:12px;"
+                                            @onclick="@(() => _remoteProviderFilter = GitProviderKind.GitHub)">GitHub</button>
+                                    <button class="@(_remoteProviderFilter == GitProviderKind.GitLab ? "odh-send-pill" : "odh-inline-select")"
+                                            style="padding:5px 10px; font-size:12px;"
+                                            @onclick="@(() => _remoteProviderFilter = GitProviderKind.GitLab)">GitLab</button>
+                                </div>
+                            }
+                        </div>
+
+                        var filteredRepos = FilteredRemoteRepos.ToList();
+                        @if (filteredRepos.Count == 0)
+                        {
+                            <div style="font-size:12.5px; color:#8a9bb0; padding:6px 0;">No repositories match "<code>@_remoteRepoSearch</code>".</div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; flex-direction:column; gap:6px; max-height:360px; overflow-y:auto; padding-right:2px;">
+                                @foreach (var item in filteredRepos)
+                                {
+                                    var repo = item.Repository;
+                                    var existing = FindImportedWorkspace(repo);
+                                    var isImporting = string.Equals(_importingRepoKey, repo.FullName, StringComparison.OrdinalIgnoreCase);
+
+                                    <div style="background:#0a0f16; border:1px solid #202d3f; border-radius:9px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                                        <div style="min-width:0; flex:1; display:flex; flex-direction:column; gap:3px;">
+                                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                                <strong style="font-size:13px; color:#eef3f8; word-break:break-word;">@repo.FullName</strong>
+                                                <span style="font-size:10.5px; padding:1px 6px; border-radius:999px; background:@(repo.IsPrivate ? "rgba(245,158,11,0.14)" : "rgba(56,189,248,0.12)"); color:@(repo.IsPrivate ? "#fcd34d" : "#7dd3fc");">
+                                                    @(repo.IsPrivate ? "Private" : "Public")
+                                                </span>
+                                                <span style="font-size:10.5px; padding:1px 6px; border-radius:999px; background:#192332; color:#8a9bb0;">
+                                                    @item.SourceLabel
+                                                </span>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(repo.Description))
+                                            {
+                                                <div style="font-size:12px; color:#8a9bb0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@repo.Description</div>
+                                            }
+                                            <div style="font-size:11px; color:#5c6e84; font-family:monospace;">
+                                                @repo.DefaultBranch@(repo.UpdatedAt is { } dt ? $" · updated {dt.ToLocalTime():MMM d, yyyy}" : "")
+                                            </div>
+                                        </div>
+
+                                        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                            @if (existing is not null)
+                                            {
+                                                <span style="font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35);">
+                                                    Imported
+                                                </span>
+                                                <button class="odh-inline-select" style="padding:5px 10px; font-size:12px; color:#6ee7b7;"
+                                                        @onclick="@(() => SessionState.SetActiveWorkspace(existing))">
+                                                    Set Active
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <button class="odh-send-pill"
+                                                        style="padding:5px 12px; font-size:12px;"
+                                                        disabled="@(_importingRepoKey is not null)"
+                                                        @onclick="@(() => ImportRemoteRepoAsync(item))">
+                                                    @(isImporting ? "Importing…" : "Import")
+                                                </button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+
+                <!-- Manual Clone by URL -->
+                <div class="odh-agent-card" style="padding:16px; gap:12px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <div style="font-size:15px; font-weight:600; color:#eef3f8;">Clone Repository by URL</div>
                             <div style="font-size:12px; color:#8a9bb0;">Cloned into <code>~/workspaces/&lt;owner&gt;/&lt;repo&gt;</code>.</div>
                         </div>
                         <button class="odh-inline-select" style="padding:6px 11px;" @onclick="ScanWorkspacesAsync">Scan ~/workspaces</button>
@@ -497,9 +644,109 @@
     private bool _isCheckingCliUpdates;
     private EnvironmentModuleDefinition? _activeCliLoginModule;
 
-    // Workspaces
+    // Workspaces & Remote Repo Discovery
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
     private string _cloneOwner = "", _cloneRepo = "", _cloneUrl = "";
+    private IReadOnlyList<RemoteRepoSourceStatus> _remoteSources = [];
+    private IReadOnlyList<DiscoveredRemoteRepo> _remoteRepos = [];
+    private IReadOnlyList<string> _remoteDiscoveryErrors = [];
+    private bool _hasLoadedRemoteRepos;
+    private bool _isLoadingRemoteRepos;
+    private string _remoteRepoSearch = "";
+    private GitProviderKind? _remoteProviderFilter;
+    private string? _importingRepoKey;
+
+    private IEnumerable<DiscoveredRemoteRepo> FilteredRemoteRepos => _remoteRepos.Where(item =>
+    {
+        if (_remoteProviderFilter is { } prov && item.Repository.Provider != prov)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(_remoteRepoSearch))
+            return true;
+
+        var q = _remoteRepoSearch.Trim();
+        return item.Repository.FullName.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || (item.Repository.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+    });
+
+    private WorkspaceRecord? FindImportedWorkspace(RemoteRepository repo)
+    {
+        var expectedId = $"{repo.Owner}/{repo.Name}";
+        return _workspaces.FirstOrDefault(w =>
+            w.Id.Equals(expectedId, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(w.RemoteUrl) && w.RemoteUrl.Equals(repo.CloneUrl, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private async Task OpenWorkspacesTabAsync()
+    {
+        _activeTab = "workspaces";
+        if (!_hasLoadedRemoteRepos && !_isLoadingRemoteRepos)
+            await LoadRemoteReposAsync();
+    }
+
+    private async Task LoadRemoteReposAsync()
+    {
+        _isLoadingRemoteRepos = true;
+        StateHasChanged();
+        try
+        {
+            var result = await RepoDiscovery.DiscoverAsync();
+            _remoteSources = result.Sources;
+            _remoteRepos = result.Repositories;
+            _remoteDiscoveryErrors = result.Errors;
+            _hasLoadedRemoteRepos = true;
+        }
+        catch (Exception ex)
+        {
+            Notify($"Failed to discover remote repositories: {ex.Message}", error: true);
+        }
+        finally
+        {
+            _isLoadingRemoteRepos = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ImportRemoteRepoAsync(DiscoveredRemoteRepo item)
+    {
+        var repo = item.Repository;
+        _importingRepoKey = repo.FullName;
+        StateHasChanged();
+        try
+        {
+            var dest = Workspaces.ResolveRepoPath(repo.Owner, repo.Name);
+            if (Directory.Exists(Path.Combine(dest, ".git")))
+            {
+                var existingWs = await Workspaces.RegisterAsync(repo.Owner, repo.Name, dest, repo.Provider, repo.CloneUrl);
+                _workspaces = await Workspaces.ListAsync();
+                SessionState.SetActiveWorkspace(existingWs);
+                Notify($"Registered existing local repo {existingWs.Owner}/{existingWs.Name}.");
+                return;
+            }
+
+            var token = await RepoDiscovery.ResolveCloneTokenAsync(repo.Provider, item.SourceId);
+            var res = await GitOps.CloneAsync(repo.CloneUrl, dest, accessToken: token);
+            if (!res.Succeeded)
+            {
+                Notify($"Clone failed for {repo.FullName}: {res.StdErr.Trim()}", error: true);
+                return;
+            }
+
+            var ws = await Workspaces.RegisterAsync(repo.Owner, repo.Name, dest, repo.Provider, repo.CloneUrl);
+            _workspaces = await Workspaces.ListAsync();
+            SessionState.SetActiveWorkspace(ws);
+            Notify($"Imported {ws.Owner}/{ws.Name}.");
+        }
+        catch (Exception ex)
+        {
+            Notify($"Import failed: {ex.Message}", error: true);
+        }
+        finally
+        {
+            _importingRepoKey = null;
+            StateHasChanged();
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -741,15 +988,7 @@
                 : url.Contains("gitlab", StringComparison.OrdinalIgnoreCase) ? GitProviderKind.GitLab
                 : GitProviderKind.Generic;
 
-            string? token = null;
-            if (Vault.IsUnlocked && provider != GitProviderKind.Generic)
-            {
-                var key = provider == GitProviderKind.GitLab ? "gitlab" : "github";
-                var gitSecrets = await Vault.ListMetadataAsync(SecretCategory.GitProvider);
-                var match = gitSecrets.FirstOrDefault(s => s.ProviderKey.Equals(key, StringComparison.OrdinalIgnoreCase));
-                if (match is not null)
-                    token = await Vault.GetSecretAsync(match.Id);
-            }
+            var token = await RepoDiscovery.ResolveCloneTokenAsync(provider);
 
             var dest = Workspaces.ResolveRepoPath(_cloneOwner.Trim(), _cloneRepo.Trim());
             var res = await GitOps.CloneAsync(url, dest, accessToken: token);

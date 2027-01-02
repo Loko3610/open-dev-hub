@@ -41,6 +41,8 @@ builder.Services.AddOpenDevHubSecurity(opts => opts.DataDirectory = dataDir);
 // Chunk 3: Git & Workspaces
 builder.Services.AddHttpClient<GitHubProviderClient>();
 builder.Services.AddHttpClient<GitLabProviderClient>();
+builder.Services.AddSingleton<ICliCommandRunner, ProcessCliCommandRunner>();
+builder.Services.AddTransient<RemoteRepoDiscoveryService>();
 builder.Services.AddSingleton<GitOperationsService>();
 builder.Services.AddSingleton(_ => new WorkspaceRegistry(Path.Combine(dataDir, "workspaces.db"), workspacesDir));
 
