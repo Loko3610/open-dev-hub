@@ -10,3 +10,8 @@ obj/
 .env
 publish/
 TestResults/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/

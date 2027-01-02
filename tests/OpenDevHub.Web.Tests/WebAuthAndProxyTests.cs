@@ -7,6 +7,7 @@ using Xunit;
 
 namespace OpenDevHub.Web.Tests;
 
+[Collection("WebHost")]
 public sealed class WebAuthAndProxyTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"odh-web-test-{Guid.NewGuid():N}");

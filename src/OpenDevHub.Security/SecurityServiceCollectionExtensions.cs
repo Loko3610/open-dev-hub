@@ -41,6 +41,16 @@ public static class SecurityServiceCollectionExtensions
                 cookie.SlidingExpiration = true;
                 cookie.LoginPath = "/login";
                 cookie.LogoutPath = "/logout";
+                cookie.Events.OnRedirectToLogin = ctx =>
+                {
+                    if (ctx.Request.Path.StartsWithSegments("/api/mobile", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        return Task.CompletedTask;
+                    }
+                    ctx.Response.Redirect(ctx.RedirectUri);
+                    return Task.CompletedTask;
+                };
             });
 
         services.AddAuthorization();

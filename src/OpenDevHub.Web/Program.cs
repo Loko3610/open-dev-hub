@@ -8,6 +8,7 @@ using OpenDevHub.Environments;
 using OpenDevHub.Git;
 using OpenDevHub.Security;
 using OpenDevHub.Web.Components;
+using OpenDevHub.Web.Endpoints;
 using OpenDevHub.Web.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -215,6 +216,8 @@ app.MapGet("/api/chat/uploads/{fileName}", (string fileName) =>
     };
     return Results.File(fullPath, contentType);
 }).RequireAuthorization();
+
+app.MapMobileApi();
 
 app.MapReverseProxy();
 
