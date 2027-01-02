@@ -80,6 +80,17 @@ window.openDevHubChat = {
         ta.style.overflowY = "hidden";
     },
 
+    syncHeight(textareaId) {
+        const ta = document.getElementById(textareaId);
+        if (!ta) return;
+        const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+        const maxHeight = Math.round(lineHeight * 5);
+        ta.style.height = "auto";
+        const next = Math.min(ta.scrollHeight, maxHeight);
+        ta.style.height = next + "px";
+        ta.style.overflowY = ta.scrollHeight > maxHeight ? "auto" : "hidden";
+    },
+
     scrollToBottom(elementId) {
         const scroll = () => {
             const el = document.getElementById(elementId);

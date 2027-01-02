@@ -2,7 +2,7 @@
 @attribute [Authorize]
 @implements IDisposable
 @inject AgentStore AgentStore
-@inject AgentOrchestrator Orchestrator
+@inject ChatSessionManager SessionManager
 @inject WorkspaceRegistry Workspaces
 @inject GitOperationsService GitOps
 @inject ProviderUsageCache UsageCache
@@ -33,8 +33,18 @@
                     </div>
                     @foreach (var s in SessionsFor(GeneralWorkspaceId))
                     {
+                        var rowPendingApproval = SessionManager.HasPendingApproval(s.Id);
+                        var rowRunning = SessionManager.IsSessionRunning(s.Id);
                         <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                              @onclick="@(() => OpenSessionAsync(s, null))">
+                            @if (rowPendingApproval)
+                            {
+                                <span class="odh-session-status-dot approval" title="Waiting for approval"></span>
+                            }
+                            else if (rowRunning)
+                            {
+                                <span class="odh-session-status-dot running" title="Agent is running"></span>
+                            }
                             <span class="odh-session-title" title="@s.Title">@s.Title</span>
                             <span class="odh-session-meta">
                                 <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
@@ -62,8 +72,18 @@
                         </div>
                         @foreach (var s in SessionsFor(ws.Id))
                         {
+                            var rowPendingApproval = SessionManager.HasPendingApproval(s.Id);
+                            var rowRunning = SessionManager.IsSessionRunning(s.Id);
                             <div class="odh-session-row @(_session?.Id == s.Id ? "active" : "")"
                                  @onclick="@(() => OpenSessionAsync(s, ws))">
+                                @if (rowPendingApproval)
+                                {
+                                    <span class="odh-session-status-dot approval" title="Waiting for approval"></span>
+                                }
+                                else if (rowRunning)
+                                {
+                                    <span class="odh-session-status-dot running" title="Agent is running"></span>
+                                }
                                 <span class="odh-session-title" title="@s.Title">@s.Title</span>
                                 <span class="odh-session-meta">
                                     <span class="odh-session-age">@FormatAge(s.UpdatedAt)</span>
@@ -147,7 +167,7 @@
 
     <!-- Center Recessed Pure-Obsidian Canvas -->
     <section class="odh-canvas-frame">
-        @if (_timeline.Count == 0)
+        @if (CurrentTimeline.Count == 0)
         {
             <!-- Clean Workspace-First Empty State -->
             <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px;">
@@ -179,11 +199,11 @@
         }
         else
         {
-            @if (!string.IsNullOrEmpty(_focusedAgentHandle))
+            @if (!string.IsNullOrEmpty(CurrentFocusedAgentHandle))
             {
                 <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 18px; border-bottom:1px solid #202d3f; background:#0a0f16; flex-shrink:0;">
                     <span style="font-size:12.5px; color:#eef3f8; font-weight:600;">
-                        Viewing agent: <span style="color:#6ee7b7;">@@@_focusedAgentHandle</span>
+                        Viewing agent: <span style="color:#6ee7b7;">@@@CurrentFocusedAgentHandle</span>
                     </span>
                     <button type="button" class="odh-inline-select" style="color:#6ee7b7;" @onclick="ClearFocusedAgent">
                         ← Back to Main Chat
@@ -199,9 +219,9 @@
                         @if (entry.IsToolGroup && entry.ToolGroup is { } toolGroup)
                         {
                             var groupKey = entry.StartIndex;
-                            var isExpanded = _expandedToolGroups.Contains(groupKey);
+                            var isExpanded = CurrentExpandedToolGroups.Contains(groupKey);
                             var breakdown = ChatTimelineGrouper.FormatToolGroupBreakdown(toolGroup);
-                            <div class="odh-tool-group" @key="@($"tg-{groupKey}")">
+                            <div class="odh-tool-group" @key="@($"{_session?.Id}-tg-{groupKey}")">
                                 <button type="button" class="odh-tool-group-toggle @(isExpanded ? "expanded" : "")"
                                         aria-expanded="@isExpanded"
                                         @onclick="@(() => ToggleToolGroup(groupKey))">
@@ -243,7 +263,7 @@
                                 var steps = ChatTimelineGrouper.TryParsePlanSteps(item.ToolName, item.ToolInput);
                                 @if (steps is { Count: > 0 })
                                 {
-                                    <div class="odh-steps-card" @key="@($"steps-{entry.StartIndex}")">
+                                    <div class="odh-steps-card" @key="@($"{_session?.Id}-steps-{entry.StartIndex}")">
                                         @foreach (var step in steps)
                                         {
                                             var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
@@ -303,7 +323,7 @@
                             }
                             else
                             {
-                                var msgIdx = _timeline.IndexOf(item);
+                                var msgIdx = entry.StartIndex;
                                 <div style="align-self:flex-start; color:#e6e6ec; font-size:14px; line-height:1.6; max-width:100%; width:100%;">
                                     <div style="font-size:11.5px; color:#8b8b96; margin-bottom:4px;">✦ @@@item.AgentHandle</div>
                                     @foreach (var seg in ChatMessageFormatter.ParseSegments(item.Text))
@@ -315,7 +335,7 @@
                                         else if (seg.Kind == ChatSegmentKind.Choices && seg.Questions is { Count: > 0 } qs)
                                         {
                                             var cardKey = $"{msgIdx}:{seg.Content.GetHashCode()}";
-                                            var answered = _answeredChoices.Contains(cardKey);
+                                            var answered = CurrentAnsweredChoices.Contains(cardKey);
                                             <div class="odh-choices-card" style="@(answered ? "opacity:0.6;" : "")">
                                                 @for (var qi = 0; qi < qs.Count; qi++)
                                                 {
@@ -334,7 +354,7 @@
                                                             {
                                                                 var isSelected = IsChoiceSelected(qKey, opt);
                                                                 <button type="button" class="odh-choice-btn @(isSelected ? "selected" : "")"
-                                                                        disabled="@(answered || _isRunning)"
+                                                                        disabled="@(answered || IsCurrentRunning)"
                                                                         @onclick="@(() => ToggleChoice(qKey, opt, q.Multi))">
                                                                     @opt
                                                                 </button>
@@ -347,9 +367,9 @@
                                                     <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
                                                         <input type="text" placeholder="Optional note or custom answer…"
                                                                value="@GetChoiceWriteIn(cardKey)"
-                                                               @oninput="@(e => _choiceWriteIns[cardKey] = e.Value?.ToString() ?? "")"
+                                                               @oninput="@(e => SetChoiceWriteIn(cardKey, e.Value?.ToString() ?? ""))"
                                                                style="flex:1; background:#0a0f16; border:1px solid #202d3f; border-radius:7px; padding:6px 9px; color:#eef3f8; font-size:12.5px; outline:none;" />
-                                                        <button type="button" class="odh-send-pill" disabled="@_isRunning"
+                                                        <button type="button" class="odh-send-pill" disabled="@IsCurrentRunning"
                                                                 @onclick="@(() => SubmitChoicesAsync(cardKey, qs))">Send Answer</button>
                                                     </div>
                                                 }
@@ -368,11 +388,11 @@
                         }
                     }
 
-                    @if (_pendingApproval is not null)
+                    @if (CurrentPendingApproval is { } pendingApproval)
                     {
                         <div style="background:rgba(245,158,11,0.07); border:1px solid rgba(245,158,11,0.4); border-radius:12px; padding:12px 14px;">
-                            <div style="font-size:12.5px; font-weight:600; color:#fcd34d; margin-bottom:6px;">Approval Required (@@@_pendingApproval.AgentHandle)</div>
-                            <code style="display:block; background:#070708; padding:8px 10px; border-radius:8px; font-size:12px; margin-bottom:10px;">@_pendingApproval.ToolName: @_pendingApproval.Summary</code>
+                            <div style="font-size:12.5px; font-weight:600; color:#fcd34d; margin-bottom:6px;">Approval Required (@@@pendingApproval.AgentHandle)</div>
+                            <code style="display:block; background:#070708; padding:8px 10px; border-radius:8px; font-size:12px; margin-bottom:10px;">@pendingApproval.ToolName: @pendingApproval.Summary</code>
                             <div style="display:flex; gap:8px;">
                                 <button style="background:#f2f2f5; color:#09090b; border:none; border-radius:7px; padding:5px 12px; font-size:12px; font-weight:600; cursor:pointer;"
                                         @onclick="@(() => ResolveApproval(true))">Approve</button>
@@ -388,12 +408,12 @@
         <!-- 2-Tier Floating Composer Dock with Expanding Top Activity Tray -->
         <div style="padding:0 16px;">
             <div class="odh-composer-dock">
-                <div class="odh-activity-tray @(_isRunning ? "open" : "")" aria-live="polite" aria-hidden="@(!_isRunning)">
+                <div class="odh-activity-tray @(IsCurrentRunning ? "open" : "")" aria-live="polite" aria-hidden="@(!IsCurrentRunning)">
                     <div class="odh-activity-tray-clip">
-                        <div class="odh-activity-tray-bar @(_pendingApproval is not null ? "approval" : _isStartingTurn ? "starting" : "")">
+                        <div class="odh-activity-tray-bar @(CurrentPendingApproval is not null ? "approval" : IsCurrentStartingTurn ? "starting" : "")">
                             <div class="odh-activity-tray-main">
                                 <span class="odh-activity-dot"></span>
-                                <span class="odh-activity-label">@_workingStatusLabel</span>
+                                <span class="odh-activity-label">@CurrentWorkingStatusLabel</span>
                             </div>
                             <span class="odh-activity-timer">@_elapsedLabel</span>
                         </div>
@@ -423,7 +443,7 @@
                         <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" Style="font-size:14px;" />
                         @if (_activeWorkspace is not null && _branches.Count > 0)
                         {
-                            <select class="odh-inline-select" value="@_activeBranch" @onchange="OnBranchSelectChanged" disabled="@_isRunning" title="Git Branch">
+                            <select class="odh-inline-select" value="@_activeBranch" @onchange="OnBranchSelectChanged" disabled="@IsCurrentRunning" title="Git Branch">
                                 @if (!string.IsNullOrEmpty(_activeBranch) && !_branches.Contains(_activeBranch, StringComparer.Ordinal))
                                 {
                                     <option value="@_activeBranch">@_activeBranch</option>
@@ -450,15 +470,15 @@
 
                 <!-- Inner Prompt Box -->
                 <div class="odh-composer-inner">
-                    @if (_attachedImages.Count > 0)
+                    @if (CurrentAttachedImages.Count > 0)
                     {
                         <div style="display:flex; flex-wrap:wrap; gap:8px;">
-                            @foreach (var img in _attachedImages)
+                            @foreach (var img in CurrentAttachedImages)
                             {
                                 <div style="position:relative; display:inline-flex; align-items:center; gap:6px; background:#131b26; border:1px solid #202d3f; border-radius:8px; padding:4px 8px 4px 4px;">
                                     <img src="@img.Url" alt="@img.Name" style="width:36px; height:36px; object-fit:cover; border-radius:5px;" />
                                     <span style="font-size:11.5px; color:#b8c6d8; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@img.Name</span>
-                                    <button type="button" title="Remove image" @onclick="@(() => _attachedImages.Remove(img))"
+                                    <button type="button" title="Remove image" @onclick="@(() => CurrentAttachedImages.Remove(img))"
                                             style="background:none; border:none; color:#8a9bb0; cursor:pointer; font-size:14px; line-height:1; padding:0 2px;">×</button>
                                 </div>
                             }
@@ -469,13 +489,13 @@
 
                     <textarea id="odh-chat-prompt"
                               data-enter-sends="@(_enterSends ? "true" : "false")"
-                              class="odh-prompt-textarea" rows="1" @bind="_prompt" @bind:event="oninput"
+                              class="odh-prompt-textarea" rows="1" @bind="CurrentPrompt" @bind:event="oninput"
                               placeholder="@(_enterSends ? "Ask anything or paste an image (Enter to send, Shift+Enter for new line)" : "Ask anything, paste an image, @@ to mention")"
-                              disabled="@_isRunning"></textarea>
+                              disabled="@IsCurrentRunning"></textarea>
 
                     <div class="odh-composer-footer">
                         <button type="button" class="odh-inline-select" style="display:inline-flex; align-items:center; padding:3px 6px;"
-                                title="Attach image (or paste into box)" disabled="@_isRunning"
+                                title="Attach image (or paste into box)" disabled="@IsCurrentRunning"
                                 @onclick="TriggerImagePickerAsync">
                             <MudIcon Icon="@Icons.Material.Outlined.Image" Size="Size.Small" Style="font-size:15px; color:#8a9bb0;" />
                         </button>
@@ -521,14 +541,14 @@
                             <span>Enter sends</span>
                         </label>
 
-                        @if (_isRunning)
+                        @if (IsCurrentRunning)
                         {
                             <button class="odh-send-pill stop" title="Stop" @onclick="CancelTurn">Stop</button>
                         }
                         else
                         {
                             <button id="odh-chat-send" class="odh-send-pill" title="Send" @onclick="SendAsync"
-                                    disabled="@((string.IsNullOrWhiteSpace(_prompt) && _attachedImages.Count == 0) || _profiles.Count == 0)">Send ↑</button>
+                                    disabled="@((string.IsNullOrWhiteSpace(CurrentPrompt) && CurrentAttachedImages.Count == 0) || _profiles.Count == 0)">Send ↑</button>
                         }
                     </div>
                 </div>
@@ -544,17 +564,17 @@
             <div style="padding:11px 14px; border-bottom:1px solid #1e1e24; display:flex; align-items:center; justify-content:space-between; gap:6px;">
                 <span style="font-size:12.5px; font-weight:600; color:#e6e6ec;">Running Agents</span>
                 <div style="display:flex; align-items:center; gap:8px;">
-                    @if (!string.IsNullOrEmpty(_focusedAgentHandle))
+                    @if (!string.IsNullOrEmpty(CurrentFocusedAgentHandle))
                     {
                         <button type="button" style="background:none; border:none; color:#6ee7b7; cursor:pointer; font-size:11px; padding:0;"
                                 @onclick="ClearFocusedAgent">Main</button>
                     }
-                    <span style="font-size:11px; color:@(_isRunning ? "#2dd4bf" : "#5e5e69");">● @(_isRunning ? "Active" : "Idle")</span>
+                    <span style="font-size:11px; color:@(IsCurrentRunning ? "#2dd4bf" : "#5e5e69");">● @(IsCurrentRunning ? "Active" : "Idle")</span>
                 </div>
             </div>
 
             <div style="flex:1; overflow-y:auto; padding:10px; display:flex; flex-direction:column; gap:8px;">
-                @if (_activity.RootAgents.Count == 0)
+                @if (CurrentRootAgents.Count == 0)
                 {
                     <div style="font-size:12px; color:#5e5e69; padding:6px;">
                         No agents configured yet. Add agents in <a href="/settings" style="color:#b8b8c2;">Settings</a>.
@@ -562,9 +582,9 @@
                 }
                 else
                 {
-                    @foreach (var agent in _activity.RootAgents)
+                    @foreach (var agent in CurrentRootAgents)
                     {
-                        var agentFocused = string.Equals(_focusedAgentHandle, agent.Handle, StringComparison.OrdinalIgnoreCase);
+                        var agentFocused = string.Equals(CurrentFocusedAgentHandle, agent.Handle, StringComparison.OrdinalIgnoreCase);
                         <div class="odh-agent-card"
                              style="cursor:pointer; @(agentFocused ? "border-color:#10b981; background:#192332;" : "")"
                              title="Click to inspect @@@agent.Handle"
@@ -581,7 +601,7 @@
                                 <div style="margin-top:4px; padding-left:9px; border-left:2px solid #2dd4bf; display:flex; flex-direction:column; gap:6px;">
                                     @foreach (var sub in agent.Subagents)
                                     {
-                                        var subFocused = string.Equals(_focusedAgentHandle, sub.Handle, StringComparison.OrdinalIgnoreCase);
+                                        var subFocused = string.Equals(CurrentFocusedAgentHandle, sub.Handle, StringComparison.OrdinalIgnoreCase);
                                         <div style="padding:4px 6px; border-radius:6px; cursor:pointer; @(subFocused ? "background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.45);" : "")"
                                              title="Click to view @@@sub.Handle's work"
                                              @onclick="@(() => ToggleFocusAgent(sub.Handle))"
@@ -609,7 +629,9 @@
     private const string GeneralWorkspaceId = "general";
     private bool _wasActive = true;
     private bool _initialized;
+    private bool _disposed;
     private bool _pendingScrollToBottom;
+    private bool _pendingPromptHeightSync;
 
     private IReadOnlyList<AgentProfile> _profiles = [];
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
@@ -618,36 +640,61 @@
     private string? _activeBranch;
     private IReadOnlyList<string> _branches = [];
     private AgentSession? _session;
-    private readonly List<AgentEvent> _timeline = [];
-    private readonly AgentActivityTracker _activity = new();
+    private ChatSessionRuntime? _currentRuntime;
+    private ChatSessionSnapshot? _snapshot;
 
     private bool _showSessionsPanel = true;
     private bool _showActivityPanel = true;
-    private string? _focusedAgentHandle;
     private string _selectedAgentHandle = "";
     private string _selectedModel = "";
     private string _selectedReasoning = "Medium";
     private AgentInteractionMode _interactionMode = AgentInteractionMode.Chat;
     private ToolApprovalPolicy _permissionOverride = ToolApprovalPolicy.AutoApprove;
-    private sealed record AttachedImage(string Path, string Url, string Name);
 
-    private string _prompt = "";
     private bool _enterSends = true;
-    private bool _isRunning;
-    private bool _isStartingTurn;
-    private string _workingStatusLabel = "Agent is working…";
     private string _elapsedLabel = "0s";
-    private DateTimeOffset _turnStartedAt;
     private CancellationTokenSource? _elapsedTimerCts;
-    private readonly List<AttachedImage> _attachedImages = [];
     private DotNetObjectReference<Chat>? _dotNetRef;
-    private readonly Dictionary<string, HashSet<string>> _choiceSelections = new();
-    private readonly Dictionary<string, string> _choiceWriteIns = new();
-    private readonly HashSet<string> _answeredChoices = new();
-    private readonly HashSet<int> _expandedToolGroups = new();
-    private CancellationTokenSource? _turnCts;
-    private ToolApprovalRequest? _pendingApproval;
-    private TaskCompletionSource<bool>? _approvalTcs;
+
+    private static readonly List<AttachedImageRecord> _emptyAttachedImages = [];
+    private static readonly HashSet<int> _emptyExpandedToolGroups = [];
+    private static readonly Dictionary<string, HashSet<string>> _emptyChoiceSelections = new();
+    private static readonly Dictionary<string, string> _emptyChoiceWriteIns = new();
+    private static readonly HashSet<string> _emptyAnsweredChoices = [];
+
+    private IReadOnlyList<AgentEvent> CurrentTimeline => _snapshot?.Timeline ?? [];
+    private IReadOnlyList<AgentActivityNode> CurrentRootAgents => _snapshot?.RootAgents ?? [];
+    private bool IsCurrentRunning => _snapshot?.IsRunning ?? false;
+    private bool IsCurrentStartingTurn => _snapshot?.IsStartingTurn ?? false;
+    private string CurrentWorkingStatusLabel => _snapshot?.WorkingStatusLabel ?? "Agent is working…";
+    private ToolApprovalRequest? CurrentPendingApproval => _snapshot?.PendingApproval;
+
+    private string CurrentPrompt
+    {
+        get => _currentRuntime?.DraftPrompt ?? "";
+        set
+        {
+            if (_currentRuntime is not null)
+                _currentRuntime.DraftPrompt = value;
+        }
+    }
+
+    private List<AttachedImageRecord> CurrentAttachedImages => _currentRuntime?.AttachedImages ?? _emptyAttachedImages;
+
+    private string? CurrentFocusedAgentHandle
+    {
+        get => _currentRuntime?.FocusedAgentHandle;
+        set
+        {
+            if (_currentRuntime is not null)
+                _currentRuntime.FocusedAgentHandle = value;
+        }
+    }
+
+    private HashSet<int> CurrentExpandedToolGroups => _currentRuntime?.ExpandedToolGroups ?? _emptyExpandedToolGroups;
+    private Dictionary<string, HashSet<string>> CurrentChoiceSelections => _currentRuntime?.ChoiceSelections ?? _emptyChoiceSelections;
+    private Dictionary<string, string> CurrentChoiceWriteIns => _currentRuntime?.ChoiceWriteIns ?? _emptyChoiceWriteIns;
+    private HashSet<string> CurrentAnsweredChoices => _currentRuntime?.AnsweredChoices ?? _emptyAnsweredChoices;
 
     private AgentProfile? CurrentTargetProfile =>
         string.IsNullOrWhiteSpace(_selectedAgentHandle)
@@ -660,43 +707,46 @@
             : ProviderModelCatalog.GetCapabilities(AgentDriverKind.OpenAiCompatible);
 
     private IEnumerable<AgentEvent> VisibleTimeline =>
-        string.IsNullOrEmpty(_focusedAgentHandle)
-            ? _timeline.Where(e => string.IsNullOrEmpty(e.ParentAgentHandle))
-            : _timeline.Where(e =>
-                e.AgentHandle.Equals(_focusedAgentHandle, StringComparison.OrdinalIgnoreCase) ||
+        string.IsNullOrEmpty(CurrentFocusedAgentHandle)
+            ? CurrentTimeline.Where(e => string.IsNullOrEmpty(e.ParentAgentHandle))
+            : CurrentTimeline.Where(e =>
+                e.AgentHandle.Equals(CurrentFocusedAgentHandle, StringComparison.OrdinalIgnoreCase) ||
                 (e.Kind == AgentEventKind.AgentHandoff &&
-                 string.Equals(e.TargetAgentHandle, _focusedAgentHandle, StringComparison.OrdinalIgnoreCase)));
+                 string.Equals(e.TargetAgentHandle, CurrentFocusedAgentHandle, StringComparison.OrdinalIgnoreCase)));
 
     private void FocusAgent(string? handle)
     {
-        if (!string.IsNullOrWhiteSpace(handle))
+        if (!string.IsNullOrWhiteSpace(handle) && _currentRuntime is not null)
         {
-            _focusedAgentHandle = handle;
-            _expandedToolGroups.Clear();
+            _currentRuntime.FocusedAgentHandle = handle;
+            _currentRuntime.ExpandedToolGroups.Clear();
             _pendingScrollToBottom = true;
         }
     }
 
     private void ClearFocusedAgent()
     {
-        _focusedAgentHandle = null;
-        _expandedToolGroups.Clear();
+        if (_currentRuntime is null) return;
+        _currentRuntime.FocusedAgentHandle = null;
+        _currentRuntime.ExpandedToolGroups.Clear();
         _pendingScrollToBottom = true;
     }
 
     private void ToggleFocusAgent(string handle)
     {
-        _focusedAgentHandle = string.Equals(_focusedAgentHandle, handle, StringComparison.OrdinalIgnoreCase)
+        if (_currentRuntime is null) return;
+        _currentRuntime.FocusedAgentHandle = string.Equals(_currentRuntime.FocusedAgentHandle, handle, StringComparison.OrdinalIgnoreCase)
             ? null
             : handle;
-        _expandedToolGroups.Clear();
+        _currentRuntime.ExpandedToolGroups.Clear();
         _pendingScrollToBottom = true;
     }
 
     private void ToggleToolGroup(int groupKey)
     {
-        if (!_expandedToolGroups.Add(groupKey))
-            _expandedToolGroups.Remove(groupKey);
+        if (_currentRuntime is null) return;
+        if (!_currentRuntime.ExpandedToolGroups.Add(groupKey))
+            _currentRuntime.ExpandedToolGroups.Remove(groupKey);
     }
 
     private RenderFragment RenderToolRow(AgentEvent item) => __builder =>
@@ -731,12 +781,17 @@
         _ => "full"
     };
 
+    protected override void OnInitialized()
+    {
+        SessionManager.SessionChanged += HandleSessionChanged;
+        SessionManager.SessionLifecycleChanged += HandleSessionLifecycleChanged;
+    }
+
     protected override async Task OnInitializedAsync()
     {
         _profiles = (await AgentStore.ListProfilesAsync()).Where(p => p.Enabled).ToList();
         _workspaces = await Workspaces.ListAsync();
         _allSessions = await AgentStore.ListSessionsAsync();
-        _activity.SeedProfiles(_profiles);
         SyncProviderDefaults();
 
         _ = Task.Run(async () =>
@@ -746,7 +801,8 @@
                 await Task.WhenAll(
                     ProviderModelCatalog.RefreshAllLiveModelsAsync(OpenAiDriver, AnthropicDriver, Secrets),
                     UsageCache.RefreshAsync());
-                await InvokeAsync(StateHasChanged);
+                if (!_disposed)
+                    await InvokeAsync(StateHasChanged);
             }
             catch { /* best-effort background refresh */ }
         });
@@ -773,10 +829,13 @@
             _allSessions = await AgentStore.ListSessionsAsync();
             if (_activeWorkspace is not null && !_workspaces.Any(w => w.Id == _activeWorkspace.Id))
                 _activeWorkspace = null;
-            if (!_isRunning)
-                _activity.SeedProfiles(_profiles);
+            if (_session is not null)
+            {
+                SessionManager.SeedProfilesIfIdle(_session.Id, _profiles);
+                RefreshCurrentSnapshot();
+            }
             await RefreshGitBranchAsync();
-            if (_timeline.Count > 0)
+            if (CurrentTimeline.Count > 0)
                 _pendingScrollToBottom = true;
         }
         _wasActive = IsActive;
@@ -803,7 +862,17 @@
             catch { /* JS not ready during prerender */ }
         }
 
-        if (IsActive && _pendingScrollToBottom && _timeline.Count > 0)
+        if (IsActive && _pendingPromptHeightSync)
+        {
+            _pendingPromptHeightSync = false;
+            try
+            {
+                await JS.InvokeVoidAsync("openDevHubChat.syncHeight", "odh-chat-prompt");
+            }
+            catch { /* JS not ready during prerender */ }
+        }
+
+        if (IsActive && _pendingScrollToBottom && CurrentTimeline.Count > 0)
         {
             _pendingScrollToBottom = false;
             try
@@ -814,18 +883,74 @@
         }
     }
 
+    private void HandleSessionChanged(string sessionId, bool shouldScrollToBottom)
+    {
+        if (_disposed || _session?.Id != sessionId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed || _session?.Id != sessionId) return;
+            RefreshCurrentSnapshot();
+            if (shouldScrollToBottom)
+                _pendingScrollToBottom = true;
+            StateHasChanged();
+        });
+    }
+
+    private void HandleSessionLifecycleChanged(string sessionId)
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            if (_disposed) return;
+            _allSessions = await AgentStore.ListSessionsAsync();
+            if (_session is not null)
+                _session = _allSessions.FirstOrDefault(s => s.Id == _session.Id) ?? _session;
+
+            if (_session?.Id == sessionId)
+            {
+                RefreshCurrentSnapshot();
+                if (!IsCurrentRunning)
+                    await RefreshGitBranchAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void RefreshCurrentSnapshot()
+    {
+        if (_currentRuntime is null)
+        {
+            _snapshot = null;
+            StopElapsedTimer();
+            return;
+        }
+
+        _snapshot = _currentRuntime.GetSnapshot();
+        if (_snapshot.IsRunning)
+        {
+            _elapsedLabel = ChatTimelineGrouper.FormatElapsed(DateTimeOffset.UtcNow - _snapshot.TurnStartedAt);
+            EnsureElapsedTimerRunning();
+        }
+        else
+        {
+            StopElapsedTimer();
+        }
+    }
+
     [JSInvokable]
     public void OnImageUploaded(string path, string url, string name)
     {
-        _attachedImages.Add(new AttachedImage(path, url, name));
+        if (_currentRuntime is null || IsCurrentRunning) return;
+        _currentRuntime.AttachedImages.Add(new AttachedImageRecord(path, url, name));
         StateHasChanged();
     }
 
     [JSInvokable]
     public async Task SubmitFromJsAsync(string currentText)
     {
-        if (_isRunning) return;
-        _prompt = currentText ?? "";
+        if (_currentRuntime is null || IsCurrentRunning) return;
+        _currentRuntime.DraftPrompt = currentText ?? "";
         await SendAsync();
     }
 
@@ -834,15 +959,16 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        SessionManager.SessionChanged -= HandleSessionChanged;
+        SessionManager.SessionLifecycleChanged -= HandleSessionLifecycleChanged;
         StopElapsedTimer();
         _dotNetRef?.Dispose();
     }
 
-    private void StartElapsedTimer()
+    private void EnsureElapsedTimerRunning()
     {
-        StopElapsedTimer();
-        _turnStartedAt = DateTimeOffset.UtcNow;
-        _elapsedLabel = "0s";
+        if (_elapsedTimerCts is not null) return;
         var cts = new CancellationTokenSource();
         _elapsedTimerCts = cts;
         _ = RunElapsedTimerAsync(cts.Token);
@@ -855,7 +981,14 @@
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(ct))
             {
-                var next = ChatTimelineGrouper.FormatElapsed(DateTimeOffset.UtcNow - _turnStartedAt);
+                var snap = _snapshot;
+                if (snap is null || !snap.IsRunning)
+                {
+                    StopElapsedTimer();
+                    return;
+                }
+
+                var next = ChatTimelineGrouper.FormatElapsed(DateTimeOffset.UtcNow - snap.TurnStartedAt);
                 if (next != _elapsedLabel)
                 {
                     _elapsedLabel = next;
@@ -900,8 +1033,8 @@
         }
         catch (Exception ex)
         {
-            _timeline.Add(new AgentEvent(AgentEventKind.Error, "git", $"Branch switch failed: {ex.Message}", IsError: true));
-            _pendingScrollToBottom = true;
+            if (_session is not null)
+                SessionManager.AppendSystemError(_session.Id, "git", $"Branch switch failed: {ex.Message}");
         }
     }
 
@@ -954,7 +1087,8 @@
     private void ApplyStarter(string prompt, AgentInteractionMode mode = AgentInteractionMode.Chat)
     {
         _interactionMode = mode;
-        _prompt = prompt;
+        CurrentPrompt = prompt;
+        _pendingPromptHeightSync = true;
     }
 
     private IEnumerable<AgentSession> SessionsFor(string workspaceId) =>
@@ -978,9 +1112,7 @@
         if (confirmed != true) return;
 
         var deletingActive = _session?.Id == session.Id;
-        if (deletingActive && _isRunning)
-            _turnCts?.Cancel();
-
+        SessionManager.RemoveSession(session.Id);
         await AgentStore.DeleteSessionAsync(session.Id);
         _allSessions = await AgentStore.ListSessionsAsync();
 
@@ -1005,42 +1137,31 @@
     {
         _session = session;
         _activeWorkspace = ws;
-        _focusedAgentHandle = null;
-        _expandedToolGroups.Clear();
         if (ws is not null) SessionState.SetActiveWorkspace(ws);
-        _activity.ResetForNewTurn();
+
+        _currentRuntime = await SessionManager.EnsureLoadedAsync(session.Id, _profiles);
+        RefreshCurrentSnapshot();
         await RefreshGitBranchAsync();
 
-        var history = await AgentStore.GetMessagesAsync(session.Id);
-        _timeline.Clear();
-        foreach (var msg in history)
-            _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, msg.SenderHandle, msg.Content));
-        if (_timeline.Count > 0)
+        _pendingPromptHeightSync = true;
+        if (CurrentTimeline.Count > 0)
             _pendingScrollToBottom = true;
     }
 
     private async Task SendAsync()
     {
-        if (_session is null || _isRunning || (string.IsNullOrWhiteSpace(_prompt) && _attachedImages.Count == 0)) return;
+        if (_session is null || _currentRuntime is null || IsCurrentRunning) return;
+        if (string.IsNullOrWhiteSpace(CurrentPrompt) && CurrentAttachedImages.Count == 0) return;
 
-        var baseText = string.IsNullOrWhiteSpace(_prompt) ? "Inspect the attached image(s)." : _prompt.Trim();
-        var text = _attachedImages.Count == 0
+        var baseText = string.IsNullOrWhiteSpace(CurrentPrompt) ? "Inspect the attached image(s)." : CurrentPrompt.Trim();
+        var text = CurrentAttachedImages.Count == 0
             ? baseText
-            : $"{baseText}\n\n[Attached images - inspect using read_file]:\n{string.Join('\n', _attachedImages.Select(i => $"- {i.Path}"))}";
-        _prompt = "";
-        _attachedImages.Clear();
-        _focusedAgentHandle = null;
-        try { await JS.InvokeVoidAsync("openDevHubChat.resetHeight", "odh-chat-prompt"); } catch { }
-        _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, "user", text));
-        _activity.ResetForNewTurn();
+            : $"{baseText}\n\n[Attached images - inspect using read_file]:\n{string.Join('\n', CurrentAttachedImages.Select(i => $"- {i.Path}"))}";
 
-        if (AgentStore.IsDefaultSessionTitle(_session.Title))
-        {
-            var derivedTitle = AgentStore.DeriveSessionTitle(text);
-            await AgentStore.UpdateSessionTitleAsync(_session.Id, derivedTitle);
-            _session = _session with { Title = derivedTitle };
-            _allSessions = await AgentStore.ListSessionsAsync();
-        }
+        _currentRuntime.DraftPrompt = "";
+        _currentRuntime.AttachedImages.Clear();
+        _currentRuntime.FocusedAgentHandle = null;
+        try { await JS.InvokeVoidAsync("openDevHubChat.resetHeight", "odh-chat-prompt"); } catch { }
 
         var targetHandle = !string.IsNullOrWhiteSpace(_selectedAgentHandle)
             ? _selectedAgentHandle
@@ -1048,125 +1169,48 @@
         var targetName = CurrentTargetProfile is { Name.Length: > 0 } profile
             ? profile.Name
             : $"@{targetHandle}";
-        _isStartingTurn = true;
-        _workingStatusLabel = $"Starting {targetName}…";
-        _activity.ApplyEvent(new AgentEvent(AgentEventKind.ThinkingDelta, targetHandle, "Starting…"));
 
-        _isRunning = true;
-        StartElapsedTimer();
-        _turnCts = new CancellationTokenSource();
+        var workspacePath = _activeWorkspace?.LocalPath ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var explicitHandle = string.IsNullOrWhiteSpace(_selectedAgentHandle) ? null : _selectedAgentHandle;
+
+        SessionManager.StartTurn(new ChatTurnRequest(
+            SessionId: _session.Id,
+            WorkspacePath: workspacePath,
+            PromptText: text,
+            ExplicitAgentHandle: explicitHandle,
+            TargetHandle: targetHandle,
+            TargetDisplayName: targetName,
+            InteractionMode: _interactionMode,
+            ModelOverride: _selectedModel,
+            ReasoningEffort: _selectedReasoning,
+            PermissionOverride: _permissionOverride,
+            Profiles: _profiles));
+
+        RefreshCurrentSnapshot();
         _pendingScrollToBottom = true;
         StateHasChanged();
-        await Task.Yield();
-
-        try
-        {
-            var workspacePath = _activeWorkspace?.LocalPath ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var explicitHandle = string.IsNullOrWhiteSpace(_selectedAgentHandle) ? null : _selectedAgentHandle;
-            await foreach (var evt in Orchestrator.SendUserMessageAsync(
-                _session.Id,
-                workspacePath,
-                text,
-                explicitAgentHandle: explicitHandle,
-                approvalHandler: RequestApprovalAsync,
-                interactionMode: _interactionMode,
-                modelOverride: _selectedModel,
-                reasoningEffort: _selectedReasoning,
-                permissionOverride: _permissionOverride,
-                cancellationToken: _turnCts.Token))
-            {
-                _activity.ApplyEvent(evt);
-                _isStartingTurn = false;
-                _workingStatusLabel = ChatTimelineGrouper.FormatLiveActivity(evt);
-                if (evt.Kind != AgentEventKind.Completed)
-                {
-                    AppendToTimeline(evt);
-                    _pendingScrollToBottom = true;
-                }
-                StateHasChanged();
-            }
-            await UsageCache.RefreshAsync();
-            await RefreshGitBranchAsync();
-        }
-        catch (OperationCanceledException)
-        {
-            _timeline.Add(new AgentEvent(AgentEventKind.Error, "system", "Stopped by user.", IsError: true));
-            _pendingScrollToBottom = true;
-        }
-        catch (Exception ex)
-        {
-            var errEvt = new AgentEvent(AgentEventKind.Error, _selectedAgentHandle is { Length: > 0 } h ? h : "system",
-                $"Agent error: {ex.Message}", IsError: true);
-            _activity.ApplyEvent(errEvt);
-            _timeline.Add(errEvt);
-            _pendingScrollToBottom = true;
-        }
-        finally
-        {
-            StopElapsedTimer();
-            _isStartingTurn = false;
-            _isRunning = false;
-            _turnCts?.Dispose();
-            _turnCts = null;
-            _allSessions = await AgentStore.ListSessionsAsync();
-            _pendingScrollToBottom = true;
-            StateHasChanged();
-        }
     }
 
-    private async Task<bool> RequestApprovalAsync(ToolApprovalRequest request, CancellationToken ct)
+    private void ResolveApproval(bool approved)
     {
-        _pendingApproval = request;
-        _isStartingTurn = false;
-        _workingStatusLabel = $"Waiting for approval (@{request.AgentHandle} · {request.ToolName})…";
-        _activity.MarkWaitingApproval(request);
-        _approvalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingScrollToBottom = true;
-        await InvokeAsync(StateHasChanged);
-
-        using var reg = ct.Register(() => _approvalTcs.TrySetCanceled(ct));
-        try { return await _approvalTcs.Task; }
-        finally
-        {
-            _pendingApproval = null;
-            _approvalTcs = null;
-            await InvokeAsync(StateHasChanged);
-        }
+        if (_session is not null)
+            SessionManager.ResolveApproval(_session.Id, approved);
     }
 
-    private void ResolveApproval(bool approved) => _approvalTcs?.TrySetResult(approved);
-    private void CancelTurn() => _turnCts?.Cancel();
-
-    private void AppendToTimeline(AgentEvent evt)
+    private void CancelTurn()
     {
-        if (evt.Kind == AgentEventKind.ToolCallCompleted &&
-            _timeline.Count > 0 &&
-            _timeline[^1].Kind == AgentEventKind.ToolCallStarted &&
-            _timeline[^1].AgentHandle.Equals(evt.AgentHandle, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(_timeline[^1].ToolName, evt.ToolName, StringComparison.OrdinalIgnoreCase))
-        {
-            _timeline[^1] = _timeline[^1] with { Text = evt.Text, IsError = evt.IsError };
-            return;
-        }
-
-        if ((evt.Kind is AgentEventKind.TextDelta or AgentEventKind.ThinkingDelta) &&
-            _timeline.Count > 0 &&
-            _timeline[^1].Kind == evt.Kind &&
-            _timeline[^1].AgentHandle.Equals(evt.AgentHandle, StringComparison.OrdinalIgnoreCase))
-        {
-            _timeline[^1] = _timeline[^1] with { Text = (_timeline[^1].Text ?? "") + (evt.Text ?? "") };
-            return;
-        }
-        _timeline.Add(evt);
+        if (_session is not null)
+            SessionManager.CancelTurn(_session.Id);
     }
 
     private bool IsChoiceSelected(string qKey, string option) =>
-        _choiceSelections.TryGetValue(qKey, out var set) && set.Contains(option);
+        CurrentChoiceSelections.TryGetValue(qKey, out var set) && set.Contains(option);
 
     private void ToggleChoice(string qKey, string option, bool multi)
     {
-        if (!_choiceSelections.TryGetValue(qKey, out var set))
-            _choiceSelections[qKey] = set = new HashSet<string>(StringComparer.Ordinal);
+        if (_currentRuntime is null) return;
+        if (!_currentRuntime.ChoiceSelections.TryGetValue(qKey, out var set))
+            _currentRuntime.ChoiceSelections[qKey] = set = new HashSet<string>(StringComparer.Ordinal);
 
         if (multi)
         {
@@ -1180,24 +1224,31 @@
     }
 
     private string GetChoiceWriteIn(string cardKey) =>
-        _choiceWriteIns.TryGetValue(cardKey, out var v) ? v : "";
+        CurrentChoiceWriteIns.TryGetValue(cardKey, out var v) ? v : "";
+
+    private void SetChoiceWriteIn(string cardKey, string value)
+    {
+        if (_currentRuntime is not null)
+            _currentRuntime.ChoiceWriteIns[cardKey] = value;
+    }
 
     private async Task SubmitChoicesAsync(string cardKey, IReadOnlyList<ChoiceQuestion> questions)
     {
+        if (_currentRuntime is null) return;
         var lines = new List<string>();
         for (var i = 0; i < questions.Count; i++)
         {
             var qKey = $"{cardKey}:{i}";
-            if (_choiceSelections.TryGetValue(qKey, out var set) && set.Count > 0)
+            if (_currentRuntime.ChoiceSelections.TryGetValue(qKey, out var set) && set.Count > 0)
                 lines.Add($"{questions[i].Question}: {string.Join(", ", set)}");
         }
-        if (_choiceWriteIns.TryGetValue(cardKey, out var extra) && !string.IsNullOrWhiteSpace(extra))
+        if (_currentRuntime.ChoiceWriteIns.TryGetValue(cardKey, out var extra) && !string.IsNullOrWhiteSpace(extra))
             lines.Add(extra.Trim());
 
         if (lines.Count == 0) return;
 
-        _answeredChoices.Add(cardKey);
-        _prompt = string.Join("\n", lines);
+        _currentRuntime.AnsweredChoices.Add(cardKey);
+        _currentRuntime.DraftPrompt = string.Join("\n", lines);
         await SendAsync();
     }
 

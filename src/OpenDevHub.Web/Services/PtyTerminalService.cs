@@ -19,10 +19,78 @@ public sealed partial class PtyTerminalService
         return string.IsNullOrEmpty(cleaned) ? "odh-main" : cleaned[..Math.Min(40, cleaned.Length)];
     }
 
+    public static string BuildUrlSocketPath(string safeSession)
+    {
+        var user = SafeSessionRegex().Replace(Environment.UserName ?? "user", "-");
+        var name = $"odh-url-{user}-{safeSession}.sock";
+        var full = Path.Combine(Path.GetTempPath(), name);
+        // Unix domain socket paths are limited to ~104-108 bytes on Linux
+        if (full.Length > 96)
+        {
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16].ToLowerInvariant();
+            full = Path.Combine(Path.GetTempPath(), $"odh-url-{hash}.sock");
+        }
+        return full;
+    }
+
+    private const string BrowserShimScript = """
+        #!/bin/sh
+        for arg in "$@"; do
+          case "$arg" in
+            http://*|https://*)
+              if [ -n "$ODH_URL_SOCK" ] && [ -S "$ODH_URL_SOCK" ]; then
+                python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM); s.sendto(sys.argv[2].encode("utf-8"), sys.argv[1])' "$ODH_URL_SOCK" "$arg" 2>/dev/null && exit 0
+              fi
+              ;;
+          esac
+        done
+        if [ -x /usr/bin/xdg-open ]; then
+          exec /usr/bin/xdg-open "$@"
+        fi
+        exit 0
+        """;
+
+    public static string EnsureBrowserShimDirectory()
+    {
+        var user = SafeSessionRegex().Replace(Environment.UserName ?? "user", "-");
+        var dir = Path.Combine(Path.GetTempPath(), $"odh-pty-bin-{user}");
+        Directory.CreateDirectory(dir);
+
+        var script = BrowserShimScript.Replace("\r\n", "\n") + "\n";
+        foreach (var name in new[] { "odh-open-url", "xdg-open" })
+        {
+            var path = Path.Combine(dir, name);
+            if (!File.Exists(path) || File.ReadAllText(path) != script)
+            {
+                File.WriteAllText(path, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(path,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                        UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+            }
+        }
+
+        return dir;
+    }
+
     private const string PythonPtyBridge = """
-        import base64, fcntl, json, os, pty, select, signal, struct, sys, termios
+        import base64, fcntl, json, os, pty, select, signal, socket, struct, sys, termios
         cols, rows = int(sys.argv[1]), int(sys.argv[2])
         cmd = sys.argv[3:]
+        url_sock_path = os.environ.get('ODH_URL_SOCK', '')
+        url_sock = None
+        if url_sock_path:
+            try:
+                if os.path.exists(url_sock_path):
+                    os.unlink(url_sock_path)
+                url_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+                url_sock.bind(url_sock_path)
+                url_sock.setblocking(False)
+            except OSError:
+                url_sock = None
         pid, fd = pty.fork()
         if pid == 0:
             os.execvp(cmd[0], cmd)
@@ -36,33 +104,54 @@ public sealed partial class PtyTerminalService
         in_fd = sys.stdin.fileno()
         out_fd = sys.stdout.fileno()
         buf = b''
-        while True:
-            rlist, _, _ = select.select([fd, in_fd], [], [])
-            if fd in rlist:
-                try:
-                    data = os.read(fd, 4096)
-                except OSError:
-                    break
-                if not data:
-                    break
-                os.write(out_fd, data)
-            if in_fd in rlist:
-                chunk = os.read(in_fd, 4096)
-                if not chunk:
-                    break
-                buf += chunk
-                while b'\n' in buf:
-                    line, buf = buf.split(b'\n', 1)
-                    if not line:
-                        continue
+        watch = [fd, in_fd] + ([url_sock] if url_sock is not None else [])
+        try:
+            while True:
+                rlist, _, _ = select.select(watch, [], [])
+                if fd in rlist:
                     try:
-                        msg = json.loads(line)
-                        if 'i' in msg:
-                            os.write(fd, base64.b64decode(msg['i']))
-                        elif 'r' in msg:
-                            set_size(int(msg['r'][0]), int(msg['r'][1]))
-                    except Exception:
+                        data = os.read(fd, 4096)
+                    except OSError:
+                        break
+                    if not data:
+                        break
+                    os.write(out_fd, data)
+                if url_sock is not None and url_sock in rlist:
+                    try:
+                        raw_url = url_sock.recv(8192).decode('utf-8', 'ignore').strip()
+                        if raw_url.startswith(('http://', 'https://')):
+                            b64_url = base64.b64encode(raw_url.encode('utf-8')).decode('ascii')
+                            os.write(out_fd, f'\x1b]1337;OdhOpenUrl={b64_url}\x07'.encode('ascii'))
+                    except OSError:
                         pass
+                if in_fd in rlist:
+                    chunk = os.read(in_fd, 4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while b'\n' in buf:
+                        line, buf = buf.split(b'\n', 1)
+                        if not line:
+                            continue
+                        try:
+                            msg = json.loads(line)
+                            if 'i' in msg:
+                                os.write(fd, base64.b64decode(msg['i']))
+                            elif 'r' in msg:
+                                set_size(int(msg['r'][0]), int(msg['r'][1]))
+                        except Exception:
+                            pass
+        finally:
+            if url_sock is not None:
+                try:
+                    url_sock.close()
+                except OSError:
+                    pass
+                try:
+                    if url_sock_path and os.path.exists(url_sock_path):
+                        os.unlink(url_sock_path)
+                except OSError:
+                    pass
         """;
 
     public async Task HandleWebSocketAsync(
@@ -95,6 +184,22 @@ public sealed partial class PtyTerminalService
         psi.Environment["TERM"] = "xterm-256color";
         psi.Environment["COLORTERM"] = "truecolor";
 
+        var urlSockPath = BuildUrlSocketPath(safeSession);
+        string? shimDir = null;
+        try
+        {
+            shimDir = EnsureBrowserShimDirectory();
+            var shimPath = Path.Combine(shimDir, "odh-open-url");
+            psi.Environment["BROWSER"] = shimPath;
+            psi.Environment["ODH_URL_SOCK"] = urlSockPath;
+            var currentPath = Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin";
+            psi.Environment["PATH"] = $"{shimDir}{Path.PathSeparator}{currentPath}";
+        }
+        catch
+        {
+            // Best-effort browser shim setup; terminal still works without it
+        }
+
         if (hasPython)
         {
             psi.FileName = File.Exists("/usr/bin/python3") ? "/usr/bin/python3" : "/bin/python3";
@@ -121,6 +226,21 @@ public sealed partial class PtyTerminalService
                 psi.ArgumentList.Add("-g");
                 psi.ArgumentList.Add("mouse");
                 psi.ArgumentList.Add("on");
+                if (shimDir is not null)
+                {
+                    psi.ArgumentList.Add(";");
+                    psi.ArgumentList.Add("set-environment");
+                    psi.ArgumentList.Add("-t");
+                    psi.ArgumentList.Add(safeSession);
+                    psi.ArgumentList.Add("ODH_URL_SOCK");
+                    psi.ArgumentList.Add(urlSockPath);
+                    psi.ArgumentList.Add(";");
+                    psi.ArgumentList.Add("set-environment");
+                    psi.ArgumentList.Add("-t");
+                    psi.ArgumentList.Add(safeSession);
+                    psi.ArgumentList.Add("BROWSER");
+                    psi.ArgumentList.Add(Path.Combine(shimDir, "odh-open-url"));
+                }
             }
             else
             {

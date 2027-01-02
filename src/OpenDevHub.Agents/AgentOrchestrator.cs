@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 namespace OpenDevHub.Agents;
 
 /// <summary>
-/// Coordinates single-agent and multi-agent turns inside a workspace:
-/// - Serializes write turns per workspace via SemaphoreSlim
+/// Coordinates single-agent and multi-agent turns inside a session:
+/// - Serializes turns per session via SemaphoreSlim so different sessions can run concurrently
 /// - Routes @mention handoffs and optional Coordinator delegation
 /// - Enforces MaxInterAgentHops circuit breaker to prevent infinite agent ping-pong
 /// </summary>
@@ -15,7 +15,7 @@ public sealed partial class AgentOrchestrator
 {
     private readonly AgentStore _store;
     private readonly IReadOnlyList<IAgentDriver> _drivers;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _workspaceLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionLocks = new(StringComparer.Ordinal);
 
     public int MaxInterAgentHops { get; set; } = 6;
 
@@ -59,8 +59,8 @@ public sealed partial class AgentOrchestrator
             }
         }
 
-        var wsLock = _workspaceLocks.GetOrAdd(Path.GetFullPath(workspacePath), _ => new SemaphoreSlim(1, 1));
-        await wsLock.WaitAsync(cancellationToken);
+        var sessionLock = _sessionLocks.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
+        await sessionLock.WaitAsync(cancellationToken);
 
         try
         {
@@ -166,7 +166,7 @@ public sealed partial class AgentOrchestrator
         }
         finally
         {
-            wsLock.Release();
+            sessionLock.Release();
         }
     }
 

@@ -58,6 +58,7 @@ builder.Services.AddSingleton<AgentOrchestrator>();
 builder.Services.AddScoped<HubSessionState>();
 builder.Services.AddSingleton<PtyTerminalService>();
 builder.Services.AddSingleton<ProviderUsageCache>();
+builder.Services.AddSingleton<ChatSessionManager>();
 builder.Services.AddSingleton<WorkspaceFileService>();
 
 // Chunk 5: Authenticated YARP Reverse Proxy (/vnc/* and /android/* only)

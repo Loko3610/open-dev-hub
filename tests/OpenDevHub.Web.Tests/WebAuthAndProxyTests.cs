@@ -28,6 +28,7 @@ public sealed class WebAuthAndProxyTests : IDisposable
 
     [Theory]
     [InlineData("/vnc/")]
+    [InlineData("/websockify")]
     [InlineData("/android/")]
     [InlineData("/ws/terminal?session=test")]
     [InlineData("/api/chat/uploads/test.png")]
@@ -96,6 +97,20 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.DoesNotContain(";", safe);
         Assert.DoesNotContain(" ", safe);
         Assert.DoesNotContain("/", safe);
+    }
+
+    [Fact]
+    public void PtyTerminalService_CreatesBrowserShimsAndBoundedUrlSocketPath()
+    {
+        var shimDir = OpenDevHub.Web.Services.PtyTerminalService.EnsureBrowserShimDirectory();
+        Assert.True(File.Exists(Path.Combine(shimDir, "odh-open-url")));
+        Assert.True(File.Exists(Path.Combine(shimDir, "xdg-open")));
+        var script = File.ReadAllText(Path.Combine(shimDir, "odh-open-url"));
+        Assert.Contains("ODH_URL_SOCK", script);
+
+        var sock = OpenDevHub.Web.Services.PtyTerminalService.BuildUrlSocketPath("odh-auth-cli-agy");
+        Assert.True(sock.Length <= 96);
+        Assert.EndsWith(".sock", sock);
     }
 
     [Fact]
@@ -326,6 +341,115 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.Equal("7s", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromSeconds(7)));
         Assert.Equal("2m 05s", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromSeconds(125)));
         Assert.Equal("1h 03m", OpenDevHub.Web.Services.ChatTimelineGrouper.FormatElapsed(TimeSpan.FromMinutes(63)));
+    }
+
+    [Fact]
+    public async Task ChatSessionManager_SegregatesTimelinesRunningStateAndCancellationAcrossSessions()
+    {
+        var store = new OpenDevHub.Agents.AgentStore(Path.Combine(_tempDir, "chat-segregation.db"));
+        var profile = new OpenDevHub.Agents.AgentProfile("c1", "coder", "Coder", OpenDevHub.Agents.AgentDriverKind.OpenAiCompatible, "gpt-5");
+        await store.SaveProfileAsync(profile);
+
+        var sessionA = await store.CreateSessionAsync("general", "Session A", ["coder"]);
+        var sessionB = await store.CreateSessionAsync("general", "Session B", ["coder"]);
+
+        var gateA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var driver = new GatedTestDriver(async (ctx, ct) =>
+        {
+            if (ctx.Session.Id == sessionA.Id)
+            {
+                enteredA.TrySetResult();
+                await gateA.Task.WaitAsync(ct);
+            }
+            else if (ctx.Session.Id == sessionB.Id)
+            {
+                enteredB.TrySetResult();
+                await gateB.Task.WaitAsync(ct);
+            }
+
+            return
+            [
+                new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.TextDelta, "coder", $"Response for {ctx.Session.Title}"),
+                new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.Completed, "coder")
+            ];
+        });
+
+        var orchestrator = new OpenDevHub.Agents.AgentOrchestrator(store, [driver]);
+        var manager = new OpenDevHub.Web.Services.ChatSessionManager(store, orchestrator);
+
+        var doneA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var doneB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.SessionLifecycleChanged += sid =>
+        {
+            if (sid == sessionA.Id && !manager.IsSessionRunning(sessionA.Id)) doneA.TrySetResult();
+            if (sid == sessionB.Id && !manager.IsSessionRunning(sessionB.Id)) doneB.TrySetResult();
+        };
+
+        // Start turn in Session A
+        Assert.True(manager.StartTurn(new OpenDevHub.Web.Services.ChatTurnRequest(
+            sessionA.Id, _tempDir, "Task A", "coder", "coder", "Coder",
+            OpenDevHub.Agents.AgentInteractionMode.Chat, null, null,
+            OpenDevHub.Agents.ToolApprovalPolicy.AutoApprove, [profile])));
+
+        await enteredA.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(manager.IsSessionRunning(sessionA.Id));
+        Assert.False(manager.IsSessionRunning(sessionB.Id));
+
+        // Switch to Session B while Session A is running: Session B is idle and usable
+        var runtimeB = await manager.EnsureLoadedAsync(sessionB.Id, [profile]);
+        Assert.False(runtimeB.GetSnapshot().IsRunning);
+        Assert.Empty(runtimeB.GetSnapshot().Timeline);
+
+        // Start turn in Session B concurrently
+        Assert.True(manager.StartTurn(new OpenDevHub.Web.Services.ChatTurnRequest(
+            sessionB.Id, _tempDir, "Task B", "coder", "coder", "Coder",
+            OpenDevHub.Agents.AgentInteractionMode.Chat, null, null,
+            OpenDevHub.Agents.ToolApprovalPolicy.AutoApprove, [profile])));
+
+        await enteredB.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(manager.IsSessionRunning(sessionA.Id));
+        Assert.True(manager.IsSessionRunning(sessionB.Id));
+
+        // Cancel Session A only: Session B must keep running and finish normally
+        manager.CancelTurn(sessionA.Id);
+        await doneA.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(manager.IsSessionRunning(sessionA.Id));
+        Assert.True(manager.IsSessionRunning(sessionB.Id));
+
+        // Release Session B and verify segregated timelines
+        gateB.TrySetResult();
+        await doneB.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        var snapB = manager.GetOrCreate(sessionB.Id).GetSnapshot();
+
+        Assert.Contains(snapA.Timeline, e => e.AgentHandle == "user" && e.Text == "Task A");
+        Assert.Contains(snapA.Timeline, e => e.Kind == OpenDevHub.Agents.AgentEventKind.Error && e.Text == "Stopped by user.");
+        Assert.DoesNotContain(snapA.Timeline, e => e.Text?.Contains("Task B") == true || e.Text?.Contains("Session B") == true);
+
+        Assert.Contains(snapB.Timeline, e => e.AgentHandle == "user" && e.Text == "Task B");
+        Assert.Contains(snapB.Timeline, e => e.AgentHandle == "coder" && e.Text == "Response for Session B");
+        Assert.DoesNotContain(snapB.Timeline, e => e.Text?.Contains("Task A") == true || e.Text?.Contains("Stopped by user.") == true);
+    }
+
+    private sealed class GatedTestDriver(
+        Func<OpenDevHub.Agents.AgentTurnContext, CancellationToken, Task<IEnumerable<OpenDevHub.Agents.AgentEvent>>> factory)
+        : OpenDevHub.Agents.IAgentDriver
+    {
+        public bool CanHandle(OpenDevHub.Agents.AgentDriverKind kind) => true;
+
+        public async IAsyncEnumerable<OpenDevHub.Agents.AgentEvent> RunTurnAsync(
+            OpenDevHub.Agents.AgentTurnContext context,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var events = await factory(context, cancellationToken);
+            foreach (var evt in events)
+                yield return evt;
+        }
     }
 
     private static WebApplicationFactory<Program> CreateFactory() =>

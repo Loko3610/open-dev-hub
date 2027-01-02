@@ -381,6 +381,8 @@ public sealed partial class AgentStore
         conn.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
+            PRAGMA journal_mode = WAL;
+            PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
             CREATE TABLE IF NOT EXISTS AgentProfiles (
                 Id TEXT PRIMARY KEY,
@@ -479,7 +481,7 @@ public sealed partial class AgentStore
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
-        var conn = new SqliteConnection($"Data Source={_dbPath}");
+        var conn = new SqliteConnection($"Data Source={_dbPath};Default Timeout=5");
         await conn.OpenAsync(cancellationToken);
         return conn;
     }

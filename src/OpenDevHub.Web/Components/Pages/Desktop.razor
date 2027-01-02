@@ -157,8 +157,8 @@
 
     private string VncUrl =>
         string.Equals(_selectedResolution, KasmVncService.AutoResolutionValue, StringComparison.OrdinalIgnoreCase)
-            ? "/vnc/?resize=remote"
-            : "/vnc/?resize=scale";
+            ? "/vnc/?path=vnc/websockify&resize=remote&autoconnect=1"
+            : "/vnc/?path=vnc/websockify&resize=scale&autoconnect=1";
 
     private string StatusDotColor => _kasmStatus.StateLabel switch
     {

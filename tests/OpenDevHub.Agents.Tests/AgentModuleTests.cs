@@ -497,10 +497,87 @@ public sealed class AgentModuleTests : IDisposable
         Assert.Equal("Refactor sidebar layout", backfilled!.Title);
     }
 
+    [Fact]
+    public async Task AgentOrchestrator_RunsDifferentSessionsConcurrentlyInSameWorkspace()
+    {
+        var dbPath = Path.Combine(_tempDir, "concurrent-sessions.db");
+        var store = new AgentStore(dbPath);
+        await store.SaveProfileAsync(new AgentProfile("c1", "coder", "Coder", AgentDriverKind.OpenAiCompatible, "gpt-5"));
+
+        var s1 = await store.CreateSessionAsync("general", "Session 1", ["coder"]);
+        var s2 = await store.CreateSessionAsync("general", "Session 2", ["coder"]);
+
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseBoth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredCount = 0;
+
+        var barrierDriver = new AsyncDelegateDriver(async (ctx, ct) =>
+        {
+            if (Interlocked.Increment(ref enteredCount) == 2)
+                bothEntered.TrySetResult();
+
+            await releaseBoth.Task.WaitAsync(ct);
+            return
+            [
+                new AgentEvent(AgentEventKind.TextDelta, ctx.Agent.Handle, $"Reply for {ctx.Session.Id}: {ctx.Prompt}"),
+                new AgentEvent(AgentEventKind.Completed, ctx.Agent.Handle)
+            ];
+        });
+
+        var orchestrator = new AgentOrchestrator(store, [barrierDriver]);
+
+        var t1 = CollectAsync(orchestrator.SendUserMessageAsync(s1.Id, _tempDir, "Hello from S1"));
+        var t2 = CollectAsync(orchestrator.SendUserMessageAsync(s2.Id, _tempDir, "Hello from S2"));
+
+        // Both sessions must enter the driver concurrently on the same workspacePath without blocking each other
+        await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        releaseBoth.TrySetResult();
+
+        var evts1 = await t1;
+        var evts2 = await t2;
+
+        Assert.Contains(evts1, e => e.Text == $"Reply for {s1.Id}: Hello from S1");
+        Assert.DoesNotContain(evts1, e => e.Text?.Contains("S2") == true);
+
+        Assert.Contains(evts2, e => e.Text == $"Reply for {s2.Id}: Hello from S2");
+        Assert.DoesNotContain(evts2, e => e.Text?.Contains("S1") == true);
+
+        var msgs1 = await store.GetMessagesAsync(s1.Id);
+        var msgs2 = await store.GetMessagesAsync(s2.Id);
+        Assert.Equal(2, msgs1.Count);
+        Assert.Equal(2, msgs2.Count);
+        Assert.All(msgs1, m => Assert.Equal(s1.Id, m.SessionId));
+        Assert.All(msgs2, m => Assert.Equal(s2.Id, m.SessionId));
+    }
+
+    private static async Task<List<AgentEvent>> CollectAsync(IAsyncEnumerable<AgentEvent> stream)
+    {
+        var list = new List<AgentEvent>();
+        await foreach (var evt in stream)
+            list.Add(evt);
+        return list;
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
+    }
+
+    private sealed class AsyncDelegateDriver(
+        Func<AgentTurnContext, CancellationToken, Task<IEnumerable<AgentEvent>>> factory,
+        AgentDriverKind? handledKind = null) : IAgentDriver
+    {
+        public bool CanHandle(AgentDriverKind kind) => handledKind is null || handledKind == kind;
+
+        public async IAsyncEnumerable<AgentEvent> RunTurnAsync(
+            AgentTurnContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var events = await factory(context, cancellationToken);
+            foreach (var evt in events)
+                yield return evt;
+        }
     }
 
     private sealed class DelegateDriver(
