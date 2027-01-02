@@ -791,6 +791,53 @@ h3.odh-md-h, h4.odh-md-h { font-size: 14.5px; }
     font-weight: 600;
 }
 
+.odh-step-working-icon {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1.5px solid #eef3f8;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5px;
+    flex-shrink: 0;
+}
+
+.odh-step-working-icon > span {
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: #eef3f8;
+    animation: odh-step-dot-wave 1.15s ease-in-out infinite;
+}
+
+.odh-step-working-icon > span:nth-child(2) {
+    animation-delay: 0.18s;
+}
+
+.odh-step-working-icon > span:nth-child(3) {
+    animation-delay: 0.36s;
+}
+
+@keyframes odh-step-dot-wave {
+    0%, 80%, 100% {
+        opacity: 0.3;
+        transform: translateY(0) scale(0.85);
+    }
+    40% {
+        opacity: 1;
+        transform: translateY(-1.5px) scale(1.15);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .odh-step-working-icon > span {
+        animation: none;
+        opacity: 1;
+    }
+}
+
 /* Code Editor File Tree & Toolbar */
 .odh-tree-list {
     display: flex;
@@ -1035,4 +1082,339 @@ h3.odh-md-h, h4.odh-md-h { font-size: 14.5px; }
     height: 1px;
     background: #202d3f;
     margin: 3px 4px;
+}
+
+/* Split-Pane Chat + Session Console Drawer */
+.odh-canvas-frame.odh-canvas-split {
+    flex-direction: row;
+}
+
+.odh-chat-pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.odh-canvas-split .odh-chat-pane {
+    min-width: 320px;
+}
+
+.odh-console-resizer {
+    width: 6px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    position: relative;
+    background: #0b1017;
+    border-left: 1px solid var(--odh-border);
+    border-right: 1px solid var(--odh-border);
+    touch-action: none;
+    user-select: none;
+    transition: background 0.12s;
+}
+
+.odh-console-resizer:hover,
+.odh-console-resizer.dragging {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: rgba(16, 185, 129, 0.55);
+}
+
+.odh-console-pane {
+    width: 48%;
+    min-width: 300px;
+    max-width: 72%;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: #080c12;
+    overflow: hidden;
+}
+
+.odh-console-tabbar {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    background: #0b1017;
+    border-bottom: 1px solid var(--odh-border);
+    padding: 6px 8px 0;
+    overflow-x: auto;
+    flex-shrink: 0;
+}
+
+.odh-console-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 210px;
+    padding: 6px 10px 7px;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: var(--odh-muted);
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.odh-console-tab:hover {
+    background: #111823;
+    color: var(--odh-text);
+}
+
+.odh-console-tab.active {
+    background: #080c12;
+    border-color: var(--odh-border);
+    color: var(--odh-text);
+    font-weight: 500;
+}
+
+.odh-console-tab-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+}
+
+.odh-console-tab-close {
+    background: none;
+    border: none;
+    color: var(--odh-dim);
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 14px;
+    line-height: 1;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.odh-console-tab-close:hover {
+    color: #eef3f8;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.odh-console-tabbar-spacer {
+    flex: 1;
+}
+
+.odh-console-close-all {
+    background: none;
+    border: none;
+    color: var(--odh-dim);
+    cursor: pointer;
+    padding: 4px 7px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+}
+
+.odh-console-close-all:hover {
+    color: #eef3f8;
+    background: #131b26;
+}
+
+.odh-console-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    background: #0b1119;
+    border-bottom: 1px solid #1a2433;
+    flex-shrink: 0;
+}
+
+.odh-console-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: #d6e2f0;
+    word-break: break-all;
+    line-height: 1.45;
+}
+
+.odh-console-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--odh-muted);
+}
+
+.odh-console-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px;
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #d6e2f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: #070b11;
+}
+
+.odh-console-waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--odh-muted);
+    font-size: 12px;
+}
+
+/* Inline Clickable Terminal Process Card in Chat */
+.odh-term-card {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #0d141f 0%, #0a1018 100%);
+    border: 1px solid #202d3f;
+    color: #eef3f8;
+    cursor: pointer;
+    transition: border-color 0.14s, background 0.14s, transform 0.1s;
+}
+
+.odh-term-card:hover {
+    border-color: #2e4058;
+    background: #101927;
+}
+
+.odh-term-card.running {
+    border-color: rgba(16, 185, 129, 0.42);
+}
+
+.odh-term-card.open {
+    border-color: #10b981;
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.22);
+}
+
+.odh-term-card.failed {
+    border-color: rgba(239, 68, 68, 0.38);
+}
+
+.odh-term-card-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+}
+
+.odh-term-card-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: #131d2b;
+    border: 1px solid #243449;
+    color: #6ee7b7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.odh-term-card.failed .odh-term-card-icon {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.4);
+}
+
+.odh-term-card-info {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.odh-term-card-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #eef3f8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.odh-term-card-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    color: #8a9bb0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.odh-term-card-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.odh-term-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.odh-term-dot.running {
+    background: #10b981;
+    box-shadow: 0 0 7px rgba(16, 185, 129, 0.8);
+    animation: odh-pulse 1.2s ease-in-out infinite;
+}
+
+.odh-term-dot.completed {
+    background: #10b981;
+}
+
+.odh-term-dot.failed {
+    background: #ef4444;
+}
+
+.odh-term-badge {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #131b26;
+    border: 1px solid #202d3f;
+    color: #8a9bb0;
+}
+
+.odh-term-badge.running {
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.12);
+}
+
+.odh-term-badge.failed {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.12);
+}
+
+.odh-term-cta {
+    font-size: 11.5px;
+    color: #6ee7b7;
+    font-weight: 500;
+    white-space: nowrap;
 }

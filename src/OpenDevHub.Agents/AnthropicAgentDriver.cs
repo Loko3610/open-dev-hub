@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using OpenDevHub.Security;
 
 namespace OpenDevHub.Agents;
@@ -108,9 +109,43 @@ public sealed class AnthropicAgentDriver(
                     }
                     else
                     {
-                        yield return new AgentEvent(AgentEventKind.ToolCallStarted, context.Agent.Handle, ToolName: toolName, ToolInput: input.GetRawText());
-                        var res = await toolExecutor.ExecuteAsync(context.WorkspacePath, context.Agent, toolName, input, context.ApprovalHandler, cancellationToken);
-                        yield return new AgentEvent(AgentEventKind.ToolCallCompleted, context.Agent.Handle, Text: res.Output, ToolName: toolName, IsError: !res.Succeeded);
+                        var callId = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id;
+                        var rawInput = input.GetRawText();
+                        yield return new AgentEvent(AgentEventKind.ToolCallStarted, context.Agent.Handle, ToolName: toolName, ToolInput: rawInput, ToolCallId: callId);
+
+                        var deltaChannel = Channel.CreateUnbounded<string>();
+                        var execTask = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                return await toolExecutor.ExecuteAsync(
+                                    context.WorkspacePath,
+                                    context.Agent,
+                                    toolName,
+                                    input,
+                                    context.ApprovalHandler,
+                                    cancellationToken,
+                                    onOutputDelta: chunk => deltaChannel.Writer.TryWrite(chunk));
+                            }
+                            finally
+                            {
+                                deltaChannel.Writer.TryComplete();
+                            }
+                        }, cancellationToken);
+
+                        await foreach (var chunk in deltaChannel.Reader.ReadAllAsync(cancellationToken))
+                        {
+                            yield return new AgentEvent(
+                                AgentEventKind.ToolOutputDelta,
+                                context.Agent.Handle,
+                                Text: chunk,
+                                ToolName: toolName,
+                                ToolInput: rawInput,
+                                ToolCallId: callId);
+                        }
+
+                        var res = await execTask;
+                        yield return new AgentEvent(AgentEventKind.ToolCallCompleted, context.Agent.Handle, Text: res.Output, ToolName: toolName, ToolInput: rawInput, IsError: !res.Succeeded, ToolCallId: callId);
                         toolResults.Add(new { type = "tool_result", tool_use_id = id, content = res.Output, is_error = !res.Succeeded });
                     }
                 }

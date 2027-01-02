@@ -184,5 +184,90 @@ window.openDevHubChat = {
             sidebar.style.width = min + "px";
             persist(min);
         });
+    },
+
+    initConsoleResizer(paneId, handleId, storageKey) {
+        const pane = document.getElementById(paneId);
+        const handle = document.getElementById(handleId);
+        if (!pane || !handle) return;
+
+        const container = pane.parentElement;
+        if (!container) return;
+
+        const clamp = (w) => {
+            const total = container.getBoundingClientRect().width || 1000;
+            const minW = 300;
+            const maxW = Math.max(minW, Math.round(total - 320));
+            return Math.min(maxW, Math.max(minW, Math.round(w)));
+        };
+
+        if (!pane.style.width && storageKey) {
+            try {
+                const saved = parseInt(localStorage.getItem(storageKey) || "", 10);
+                if (!Number.isNaN(saved) && saved >= 300) {
+                    pane.style.width = clamp(saved) + "px";
+                }
+            } catch { /* ignore storage errors */ }
+        }
+
+        if (handle.dataset.odhBound === "1") return;
+        handle.dataset.odhBound = "1";
+
+        let dragging = false;
+        let startX = 0;
+        let startWidth = 480;
+
+        const persist = (width) => {
+            if (!storageKey) return;
+            try {
+                localStorage.setItem(storageKey, String(width));
+            } catch { /* ignore storage errors */ }
+        };
+
+        const endDrag = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove("dragging");
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+            if (e && typeof e.pointerId === "number") {
+                try { handle.releasePointerCapture(e.pointerId); } catch { }
+            }
+            const finalWidth = clamp(pane.getBoundingClientRect().width);
+            pane.style.width = finalWidth + "px";
+            persist(finalWidth);
+        };
+
+        handle.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 && e.pointerType === "mouse") return;
+            e.preventDefault();
+            dragging = true;
+            startX = e.clientX;
+            startWidth = pane.getBoundingClientRect().width;
+            handle.classList.add("dragging");
+            document.body.style.cursor = "col-resize";
+            document.body.style.userSelect = "none";
+            try { handle.setPointerCapture(e.pointerId); } catch { }
+        });
+
+        handle.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            // Dragging left widens the right-hand console pane
+            const nextWidth = clamp(startWidth - (e.clientX - startX));
+            pane.style.width = nextWidth + "px";
+        });
+
+        handle.addEventListener("pointerup", endDrag);
+        handle.addEventListener("pointercancel", endDrag);
+
+        handle.addEventListener("dblclick", () => {
+            pane.style.width = "48%";
+            try { if (storageKey) localStorage.removeItem(storageKey); } catch { }
+        });
+    },
+
+    copyText(text) {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(text || "").catch(() => { });
     }
 };

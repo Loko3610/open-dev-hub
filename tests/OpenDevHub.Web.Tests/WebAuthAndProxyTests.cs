@@ -436,6 +436,100 @@ public sealed class WebAuthAndProxyTests : IDisposable
         Assert.DoesNotContain(snapB.Timeline, e => e.Text?.Contains("Task A") == true || e.Text?.Contains("Stopped by user.") == true);
     }
 
+    [Fact]
+    public async Task ChatSessionManager_TracksPerSessionConsoleTabs_OnlyUserOpenedAndNotClosed()
+    {
+        var dbPath = Path.Combine(_tempDir, "console-tabs.db");
+        var store = new OpenDevHub.Agents.AgentStore(dbPath);
+        var profile = new OpenDevHub.Agents.AgentProfile("a1", "agy", "Agy", OpenDevHub.Agents.AgentDriverKind.CliWrapper, "default");
+        await store.SaveProfileAsync(profile);
+
+        var sessionA = await store.CreateSessionAsync("ws-console", "Android & Dotnet Build", ["agy"]);
+        var sessionB = await store.CreateSessionAsync("ws-console", "Other Session", ["agy"]);
+
+        var driver = new GatedTestDriver((ctx, _) =>
+        {
+            if (ctx.Session.Id == sessionA.Id)
+            {
+                return Task.FromResult<IEnumerable<OpenDevHub.Agents.AgentEvent>>(
+                [
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "run_command", ToolInput: "{\"CommandLine\":\"dotnet build\",\"toolSummary\":\"Dotnet build\"}", ToolCallId: "step-1:run_command"),
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolOutputDelta, "agy", Text: "Restoring packages...\n", ToolName: "run_command", ToolCallId: "step-1:run_command"),
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallCompleted, "agy", Text: "Command exited with code 0.\n\nCommand output:\nBuild succeeded.", ToolName: "run_command", ToolCallId: "step-1:run_command"),
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallStarted, "agy", ToolName: "run_command", ToolInput: "{\"CommandLine\":\"./gradlew assembleDebug\",\"toolSummary\":\"Android build\"}", ToolCallId: "step-2:run_command"),
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.ToolCallCompleted, "agy", Text: "Command exited with code 1.\n\nCommand output:\nBUILD FAILED", ToolName: "run_command", IsError: true, ToolCallId: "step-2:run_command"),
+                    new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.Completed, "agy")
+                ]);
+            }
+
+            return Task.FromResult<IEnumerable<OpenDevHub.Agents.AgentEvent>>(
+            [
+                new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.TextDelta, "agy", "No terminal here"),
+                new OpenDevHub.Agents.AgentEvent(OpenDevHub.Agents.AgentEventKind.Completed, "agy")
+            ]);
+        });
+
+        var orchestrator = new OpenDevHub.Agents.AgentOrchestrator(store, [driver]);
+        var manager = new OpenDevHub.Web.Services.ChatSessionManager(store, orchestrator);
+
+        var doneA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.SessionLifecycleChanged += sid =>
+        {
+            if (sid == sessionA.Id && !manager.IsSessionRunning(sessionA.Id)) doneA.TrySetResult();
+        };
+
+        Assert.True(manager.StartTurn(new OpenDevHub.Web.Services.ChatTurnRequest(
+            sessionA.Id, _tempDir, "Run builds", "agy", "agy", "Agy",
+            OpenDevHub.Agents.AgentInteractionMode.Chat, null, null,
+            OpenDevHub.Agents.ToolApprovalPolicy.AutoApprove, [profile])));
+        await doneA.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        Assert.Equal(2, snapA.Terminals.Count);
+        Assert.Equal("Dotnet build", snapA.Terminals[0].Title);
+        Assert.Equal(OpenDevHub.Web.Services.TerminalProcessStatus.Completed, snapA.Terminals[0].Status);
+        Assert.Equal(0, snapA.Terminals[0].ExitCode);
+        Assert.Equal("Android build", snapA.Terminals[1].Title);
+        Assert.Equal(OpenDevHub.Web.Services.TerminalProcessStatus.Failed, snapA.Terminals[1].Status);
+        Assert.Equal(1, snapA.Terminals[1].ExitCode);
+
+        // Terminals never auto-open until clicked by the user
+        Assert.Empty(snapA.OpenTerminalIds);
+        Assert.Null(snapA.ActiveTerminalId);
+
+        // User opens first terminal -> console opens with only that tab
+        var term1 = snapA.Terminals[0].Id;
+        var term2 = snapA.Terminals[1].Id;
+        manager.OpenTerminal(sessionA.Id, term1);
+        snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        Assert.Equal([term1], snapA.OpenTerminalIds);
+        Assert.Equal(term1, snapA.ActiveTerminalId);
+
+        // User opens second terminal -> tabbed with both, active switches to second
+        manager.OpenTerminal(sessionA.Id, term2);
+        snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        Assert.Equal([term1, term2], snapA.OpenTerminalIds);
+        Assert.Equal(term2, snapA.ActiveTerminalId);
+
+        // Switching to Session B shows no open console
+        var snapB = manager.GetOrCreate(sessionB.Id).GetSnapshot();
+        Assert.Empty(snapB.Terminals);
+        Assert.Empty(snapB.OpenTerminalIds);
+        Assert.Null(snapB.ActiveTerminalId);
+
+        // Closing term2 leaves only term1 open; returning to Session A preserves that exact state
+        manager.CloseTerminal(sessionA.Id, term2);
+        snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        Assert.Equal([term1], snapA.OpenTerminalIds);
+        Assert.Equal(term1, snapA.ActiveTerminalId);
+
+        // Closing the last tab closes the console completely
+        manager.CloseTerminal(sessionA.Id, term1);
+        snapA = manager.GetOrCreate(sessionA.Id).GetSnapshot();
+        Assert.Empty(snapA.OpenTerminalIds);
+        Assert.Null(snapA.ActiveTerminalId);
+    }
+
     private sealed class GatedTestDriver(
         Func<OpenDevHub.Agents.AgentTurnContext, CancellationToken, Task<IEnumerable<OpenDevHub.Agents.AgentEvent>>> factory)
         : OpenDevHub.Agents.IAgentDriver

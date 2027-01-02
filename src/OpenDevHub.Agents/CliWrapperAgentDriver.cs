@@ -469,11 +469,11 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
             if (!string.IsNullOrWhiteSpace(thought))
                 events.Add(new AgentEvent(AgentEventKind.ThinkingDelta, agentHandle, thought));
 
-            // Tool call info
+            // Tool call info (start, incremental output, completion)
             if ((step.TryGetProperty("tool_info", out var toolInfo) || root.TryGetProperty("tool_info", out toolInfo)) &&
                 toolInfo.ValueKind == JsonValueKind.Object)
             {
-                var toolName = GetStringProp(toolInfo, "name");
+                var toolName = GetStringProp(toolInfo, "name") ?? GetStringProp(step, "tool_name");
                 if (!string.IsNullOrWhiteSpace(toolName))
                 {
                     var rawParams = GetRawProp(toolInfo, "parameters")
@@ -482,9 +482,71 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
                         ?? GetRawProp(toolInfo, "input")
                         ?? GetRawProp(step, "parameters")
                         ?? "";
-                    var key = $"{toolName}:{rawParams}";
+                    var stepIndexToken = GetScalarProp(step, "step_index")
+                        ?? GetScalarProp(root, "step_index")
+                        ?? GetStringProp(toolInfo, "id")
+                        ?? GetStringProp(toolInfo, "call_id")
+                        ?? GetStringProp(step, "call_id")
+                        ?? "";
+                    var key = string.IsNullOrEmpty(stepIndexToken)
+                        ? $"{toolName}:{rawParams}"
+                        : $"{stepIndexToken}:{toolName}:{rawParams}";
+                    var callId = string.IsNullOrEmpty(stepIndexToken)
+                        ? $"{toolName}:{rawParams}"
+                        : $"step-{stepIndexToken}:{toolName}";
+
                     if (seenTools.Add(key))
-                        events.Add(new AgentEvent(AgentEventKind.ToolCallStarted, agentHandle, ToolName: toolName, ToolInput: rawParams));
+                    {
+                        events.Add(new AgentEvent(
+                            AgentEventKind.ToolCallStarted,
+                            agentHandle,
+                            ToolName: toolName,
+                            ToolInput: rawParams,
+                            ToolCallId: callId));
+                    }
+
+                    var outputDelta = GetStringProp(toolInfo, "output_delta")
+                        ?? GetStringProp(toolInfo, "stdout_delta")
+                        ?? GetStringProp(step, "output_delta");
+                    if (!string.IsNullOrEmpty(outputDelta))
+                    {
+                        events.Add(new AgentEvent(
+                            AgentEventKind.ToolOutputDelta,
+                            agentHandle,
+                            Text: outputDelta,
+                            ToolName: toolName,
+                            ToolInput: rawParams,
+                            ToolCallId: callId));
+                    }
+
+                    var state = GetStringProp(step, "state") ?? GetStringProp(step, "status") ?? "";
+                    var isTerminalState = state.Equals("DONE", StringComparison.OrdinalIgnoreCase)
+                        || state.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+                        || state.Equals("FAILED", StringComparison.OrdinalIgnoreCase)
+                        || state.Equals("CANCELED", StringComparison.OrdinalIgnoreCase)
+                        || state.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
+
+                    var outputText = GetStringProp(toolInfo, "output")
+                        ?? GetStringProp(toolInfo, "result")
+                        ?? GetStringProp(toolInfo, "error")
+                        ?? GetStringProp(step, "output");
+
+                    if ((isTerminalState || outputText is not null) && seenTools.Add($"done:{key}"))
+                    {
+                        var isToolError = state.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+                            || state.Equals("FAILED", StringComparison.OrdinalIgnoreCase)
+                            || (toolInfo.TryGetProperty("is_error", out var errFlag) && errFlag.ValueKind == JsonValueKind.True)
+                            || IsNonZeroExitOutput(outputText);
+
+                        events.Add(new AgentEvent(
+                            AgentEventKind.ToolCallCompleted,
+                            agentHandle,
+                            Text: outputText,
+                            ToolName: toolName,
+                            ToolInput: rawParams,
+                            IsError: isToolError,
+                            ToolCallId: callId));
+                    }
                 }
             }
 
@@ -565,6 +627,23 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
     private static string? GetStringProp(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
+    private static string? GetScalarProp(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var el)
+            ? el.ValueKind switch
+            {
+                JsonValueKind.String => el.GetString(),
+                JsonValueKind.Number => el.GetRawText(),
+                _ => null
+            }
+            : null;
+
+    private static bool IsNonZeroExitOutput(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return false;
+        var match = ExitCodeRegex().Match(output);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var code) && code != 0;
+    }
+
     private static string? GetRawProp(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var el)
             ? (el.ValueKind == JsonValueKind.String ? el.GetString() : el.GetRawText())
@@ -589,6 +668,9 @@ public sealed partial class CliWrapperAgentDriver(ISecretStore? secretStore = nu
 
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex AnsiEscapeRegex();
+
+    [GeneratedRegex(@"(?:Command exited with code|exit=)\s*(-?\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex ExitCodeRegex();
 
     public static async Task<IReadOnlyList<string>> DiscoverAgyModelsAsync(CancellationToken cancellationToken = default)
     {

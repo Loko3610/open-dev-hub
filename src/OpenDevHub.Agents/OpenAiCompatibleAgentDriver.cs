@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using OpenDevHub.Security;
 
 namespace OpenDevHub.Agents;
@@ -112,15 +113,41 @@ public sealed class OpenAiCompatibleAgentDriver(
                     continue;
                 }
 
-                yield return new AgentEvent(AgentEventKind.ToolCallStarted, context.Agent.Handle, ToolName: toolName, ToolInput: rawArgs);
-                var result = await toolExecutor.ExecuteAsync(
-                    context.WorkspacePath,
-                    context.Agent,
-                    toolName,
-                    argsRoot,
-                    context.ApprovalHandler,
-                    cancellationToken);
-                yield return new AgentEvent(AgentEventKind.ToolCallCompleted, context.Agent.Handle, Text: result.Output, ToolName: toolName, IsError: !result.Succeeded);
+                yield return new AgentEvent(AgentEventKind.ToolCallStarted, context.Agent.Handle, ToolName: toolName, ToolInput: rawArgs, ToolCallId: callId);
+
+                var deltaChannel = Channel.CreateUnbounded<string>();
+                var execTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        return await toolExecutor.ExecuteAsync(
+                            context.WorkspacePath,
+                            context.Agent,
+                            toolName,
+                            argsRoot,
+                            context.ApprovalHandler,
+                            cancellationToken,
+                            onOutputDelta: chunk => deltaChannel.Writer.TryWrite(chunk));
+                    }
+                    finally
+                    {
+                        deltaChannel.Writer.TryComplete();
+                    }
+                }, cancellationToken);
+
+                await foreach (var chunk in deltaChannel.Reader.ReadAllAsync(cancellationToken))
+                {
+                    yield return new AgentEvent(
+                        AgentEventKind.ToolOutputDelta,
+                        context.Agent.Handle,
+                        Text: chunk,
+                        ToolName: toolName,
+                        ToolInput: rawArgs,
+                        ToolCallId: callId);
+                }
+
+                var result = await execTask;
+                yield return new AgentEvent(AgentEventKind.ToolCallCompleted, context.Agent.Handle, Text: result.Output, ToolName: toolName, ToolInput: rawArgs, IsError: !result.Succeeded, ToolCallId: callId);
 
                 messages.Add(new { role = "tool", tool_call_id = callId, content = result.Output });
             }

@@ -165,8 +165,9 @@
              title="Drag to resize sessions panel (double-click to reset)"></div>
     }
 
-    <!-- Center Recessed Pure-Obsidian Canvas -->
-    <section class="odh-canvas-frame">
+    <!-- Center Recessed Pure-Obsidian Canvas (splits left/right when session console tabs are open) -->
+    <section class="odh-canvas-frame @(HasOpenConsole ? "odh-canvas-split" : "")">
+        <div class="odh-chat-pane">
         @if (CurrentTimeline.Count == 0)
         {
             <!-- Clean Workspace-First Empty State -->
@@ -214,7 +215,7 @@
             <!-- Clean Conversation Thread -->
             <div id="odh-chat-scroll" style="flex:1; min-height:0; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
                 <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
-                    @foreach (var entry in ChatTimelineGrouper.Group(VisibleTimeline))
+                    @foreach (var entry in ChatTimelineGrouper.Group(VisibleTimeline, runningTerminalIds: RunningTerminalIds))
                     {
                         @if (entry.IsToolGroup && entry.ToolGroup is { } toolGroup)
                         {
@@ -238,7 +239,14 @@
                                     <div class="odh-tool-group-list">
                                         @foreach (var toolItem in toolGroup)
                                         {
-                                            @RenderToolRow(toolItem)
+                                            @if (ChatTimelineGrouper.IsTerminalTool(toolItem.ToolName) && FindTerminalForEvent(toolItem) is { } groupedTerm)
+                                            {
+                                                @RenderTerminalCard(groupedTerm)
+                                            }
+                                            else
+                                            {
+                                                @RenderToolRow(toolItem)
+                                            }
                                         }
                                     </div>
                                 }
@@ -269,13 +277,26 @@
                                             var isDone = step.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
                                             var isActive = step.Status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
                                             <div class="odh-step-row @(isActive ? "active" : "")">
-                                                <MudIcon Icon="@(isDone ? Icons.Material.Outlined.CheckCircle : isActive ? Icons.Material.Outlined.Pending : Icons.Material.Outlined.RadioButtonUnchecked)"
-                                                         Size="Size.Small"
-                                                         Style="@($"font-size:15px; color:{(isDone ? "#6ee7b7" : isActive ? "#eef3f8" : "#5c6e84")};")" />
+                                                @if (isActive)
+                                                {
+                                                    <span class="odh-step-working-icon" aria-label="In progress">
+                                                        <span></span><span></span><span></span>
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <MudIcon Icon="@(isDone ? Icons.Material.Outlined.CheckCircle : Icons.Material.Outlined.RadioButtonUnchecked)"
+                                                             Size="Size.Small"
+                                                             Style="@($"font-size:15px; color:{(isDone ? "#6ee7b7" : "#5c6e84")};")" />
+                                                }
                                                 <span>@step.Title</span>
                                             </div>
                                         }
                                     </div>
+                                }
+                                else if (ChatTimelineGrouper.IsTerminalTool(item.ToolName) && FindTerminalForEvent(item) is { } termProc)
+                                {
+                                    @RenderTerminalCard(termProc)
                                 }
                                 else
                                 {
@@ -415,6 +436,14 @@
                                 <span class="odh-activity-dot"></span>
                                 <span class="odh-activity-label">@CurrentWorkingStatusLabel</span>
                             </div>
+                            @if (CurrentRunningTerminal is { } activeRunTerm)
+                            {
+                                <button type="button" class="odh-term-link-btn primary"
+                                        title="Open running command in session console"
+                                        @onclick="@(() => OpenTerminal(activeRunTerm.Id))">
+                                    View Console →
+                                </button>
+                            }
                             <span class="odh-activity-timer">@_elapsedLabel</span>
                         </div>
                     </div>
@@ -555,6 +584,82 @@
             </div>
             </div>
         </div>
+        </div>
+
+        @if (HasOpenConsole && CurrentActiveTerminal is { } activeConsole)
+        {
+            <div id="odh-console-resizer"
+                 class="odh-console-resizer"
+                 role="separator"
+                 aria-orientation="vertical"
+                 aria-label="Resize session console"
+                 title="Drag to resize console (double-click to reset)"></div>
+
+            <section id="odh-console-pane" class="odh-console-pane" aria-label="Session terminal console">
+                <div class="odh-console-tabbar" role="tablist">
+                    @foreach (var tab in CurrentOpenTerminals)
+                    {
+                        var isSelected = string.Equals(tab.Id, activeConsole.Id, StringComparison.Ordinal);
+                        var dotClass = tab.Status switch
+                        {
+                            TerminalProcessStatus.Running => "running",
+                            TerminalProcessStatus.Failed => "failed",
+                            _ => "completed"
+                        };
+                        <div class="odh-console-tab @(isSelected ? "active" : "")"
+                             role="tab"
+                             aria-selected="@isSelected"
+                             title="@tab.CommandLine"
+                             @key="@($"console-tab-{tab.Id}")"
+                             @onclick="@(() => SelectTerminal(tab.Id))">
+                            <span class="odh-term-dot @dotClass"></span>
+                            <span class="odh-console-tab-title">@tab.Title</span>
+                            <button type="button"
+                                    class="odh-console-tab-close"
+                                    title="Close tab"
+                                    aria-label="Close @tab.Title"
+                                    @onclick="@(() => CloseTerminal(tab.Id))"
+                                    @onclick:stopPropagation="true">×</button>
+                        </div>
+                    }
+                    <div class="odh-console-tabbar-spacer"></div>
+                    @if (CurrentOpenTerminals.Count > 1)
+                    {
+                        <button type="button"
+                                class="odh-console-close-all"
+                                title="Close all console tabs for this session"
+                                @onclick="CloseAllTerminals">Close all</button>
+                    }
+                </div>
+
+                <div class="odh-console-header">
+                    <div style="min-width:0; flex:1;">
+                        <div class="odh-console-cmd"><span style="color:#10b981; user-select:none;">$ </span>@activeConsole.CommandLine</div>
+                    </div>
+                    <div class="odh-console-meta">
+                        <span>@@@activeConsole.AgentHandle</span>
+                        @if (activeConsole.Status == TerminalProcessStatus.Running)
+                        {
+                            <span class="odh-term-badge running">Running</span>
+                        }
+                        else if (activeConsole.Status == TerminalProcessStatus.Failed)
+                        {
+                            <span class="odh-term-badge failed">Exit @(activeConsole.ExitCode ?? 1)</span>
+                        }
+                        else
+                        {
+                            <span class="odh-term-badge">Exit @(activeConsole.ExitCode ?? 0)</span>
+                        }
+                        @if (!string.IsNullOrEmpty(activeConsole.Output))
+                        {
+                            <button type="button" class="odh-term-link-btn" title="Copy console output" @onclick="CopyActiveConsoleOutputAsync">Copy</button>
+                        }
+                    </div>
+                </div>
+
+                <pre id="odh-console-output" class="odh-console-body">@if (string.IsNullOrEmpty(activeConsole.Output)){@if (activeConsole.Status == TerminalProcessStatus.Running){<span class="odh-console-waiting"><span class="odh-term-dot running"></span><span>Process is running… output will appear here as it becomes available.</span></span>}else{<span style="color:#5c6e84;">(No output captured)</span>}}else{@activeConsole.Output}</pre>
+            </section>
+        }
     </section>
 
     <!-- Right-Side Running Agents & Subagents Sidebar (kept as requested) -->
@@ -631,6 +736,7 @@
     private bool _initialized;
     private bool _disposed;
     private bool _pendingScrollToBottom;
+    private bool _pendingConsoleScrollToBottom;
     private bool _pendingPromptHeightSync;
 
     private IReadOnlyList<AgentProfile> _profiles = [];
@@ -664,6 +770,34 @@
 
     private IReadOnlyList<AgentEvent> CurrentTimeline => _snapshot?.Timeline ?? [];
     private IReadOnlyList<AgentActivityNode> CurrentRootAgents => _snapshot?.RootAgents ?? [];
+    private IReadOnlyList<SessionTerminalProcess> CurrentTerminals => _snapshot?.Terminals ?? [];
+    private IReadOnlyList<SessionTerminalProcess> CurrentOpenTerminals =>
+        _snapshot is { OpenTerminalIds.Count: > 0 } snap
+            ? snap.OpenTerminalIds
+                .Select(id => snap.Terminals.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.Ordinal)))
+                .Where(t => t is not null)
+                .Cast<SessionTerminalProcess>()
+                .ToList()
+            : [];
+    private SessionTerminalProcess? CurrentActiveTerminal =>
+        _snapshot is { ActiveTerminalId: { } activeId } snap
+            ? snap.Terminals.FirstOrDefault(t => string.Equals(t.Id, activeId, StringComparison.Ordinal))
+              ?? CurrentOpenTerminals.FirstOrDefault()
+            : CurrentOpenTerminals.FirstOrDefault();
+    private SessionTerminalProcess? CurrentRunningTerminal =>
+        CurrentTerminals.LastOrDefault(t => t.Status == TerminalProcessStatus.Running);
+    private IReadOnlySet<string>? RunningTerminalIds
+    {
+        get
+        {
+            var running = CurrentTerminals
+                .Where(t => t.Status == TerminalProcessStatus.Running)
+                .Select(t => t.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            return running.Count > 0 ? running : null;
+        }
+    }
+    private bool HasOpenConsole => CurrentOpenTerminals.Count > 0;
     private bool IsCurrentRunning => _snapshot?.IsRunning ?? false;
     private bool IsCurrentStartingTurn => _snapshot?.IsStartingTurn ?? false;
     private string CurrentWorkingStatusLabel => _snapshot?.WorkingStatusLabel ?? "Agent is working…";
@@ -748,6 +882,88 @@
         if (!_currentRuntime.ExpandedToolGroups.Add(groupKey))
             _currentRuntime.ExpandedToolGroups.Remove(groupKey);
     }
+
+    private SessionTerminalProcess? FindTerminalForEvent(AgentEvent evt)
+    {
+        if (string.IsNullOrWhiteSpace(evt.ToolCallId))
+            return null;
+        return CurrentTerminals.FirstOrDefault(t => string.Equals(t.Id, evt.ToolCallId, StringComparison.Ordinal));
+    }
+
+    private void OpenTerminal(string terminalId)
+    {
+        if (_session is null) return;
+        SessionManager.OpenTerminal(_session.Id, terminalId);
+        _pendingConsoleScrollToBottom = true;
+    }
+
+    private void SelectTerminal(string terminalId)
+    {
+        if (_session is null) return;
+        SessionManager.SelectTerminal(_session.Id, terminalId);
+        _pendingConsoleScrollToBottom = true;
+    }
+
+    private void CloseTerminal(string terminalId)
+    {
+        if (_session is null) return;
+        SessionManager.CloseTerminal(_session.Id, terminalId);
+    }
+
+    private void CloseAllTerminals()
+    {
+        if (_session is null) return;
+        SessionManager.CloseAllTerminals(_session.Id);
+    }
+
+    private Task CopyActiveConsoleOutputAsync()
+    {
+        var output = CurrentActiveTerminal?.Output;
+        if (string.IsNullOrEmpty(output)) return Task.CompletedTask;
+        return JS.InvokeVoidAsync("openDevHubChat.copyText", output).AsTask();
+    }
+
+    private RenderFragment RenderTerminalCard(SessionTerminalProcess term) => __builder =>
+    {
+        var isRunning = term.Status == TerminalProcessStatus.Running;
+        var isFailed = term.Status == TerminalProcessStatus.Failed;
+        var isOpen = _snapshot?.OpenTerminalIds.Contains(term.Id, StringComparer.Ordinal) == true;
+        var isActive = string.Equals(_snapshot?.ActiveTerminalId, term.Id, StringComparison.Ordinal);
+        var cardClass = $"odh-term-card {(isRunning ? "running" : isFailed ? "failed" : "")} {(isActive ? "open" : "")}";
+        var dotClass = isRunning ? "running" : isFailed ? "failed" : "completed";
+        var statusText = isRunning
+            ? "Running…"
+            : isFailed
+                ? $"Exit {term.ExitCode ?? 1}"
+                : $"Exit {term.ExitCode ?? 0}";
+        var ctaText = isActive
+            ? "Viewing in Console"
+            : isOpen
+                ? "Switch Tab →"
+                : "Open Console →";
+
+        <button type="button"
+                class="@cardClass"
+                title="Click to open terminal console for: @term.CommandLine"
+                @key="@($"term-card-{term.Id}")"
+                @onclick="@(() => OpenTerminal(term.Id))">
+            <div class="odh-term-card-left">
+                <span class="odh-term-card-icon">&gt;_</span>
+                <div class="odh-term-card-info">
+                    <div class="odh-term-card-title">@term.Title</div>
+                    @if (!string.Equals(term.Title, term.CommandLine, StringComparison.Ordinal))
+                    {
+                        <div class="odh-term-card-cmd">$ @term.CommandLine</div>
+                    }
+                </div>
+            </div>
+            <div class="odh-term-card-right">
+                <span class="odh-term-dot @dotClass"></span>
+                <span class="odh-term-badge @(isRunning ? "running" : isFailed ? "failed" : "")">@statusText</span>
+                <span class="odh-term-cta">@ctaText</span>
+            </div>
+        </button>
+    };
 
     private RenderFragment RenderToolRow(AgentEvent item) => __builder =>
     {
@@ -872,6 +1088,25 @@
             catch { /* JS not ready during prerender */ }
         }
 
+        if (IsActive && HasOpenConsole)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("openDevHubChat.initConsoleResizer", "odh-console-pane", "odh-console-resizer", "odh.sessionConsoleWidth");
+            }
+            catch { /* JS not ready during prerender */ }
+        }
+
+        if (IsActive && _pendingConsoleScrollToBottom && HasOpenConsole)
+        {
+            _pendingConsoleScrollToBottom = false;
+            try
+            {
+                await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-console-output");
+            }
+            catch { /* JS not ready during prerender */ }
+        }
+
         if (IsActive && _pendingScrollToBottom && CurrentTimeline.Count > 0)
         {
             _pendingScrollToBottom = false;
@@ -892,6 +1127,8 @@
             RefreshCurrentSnapshot();
             if (shouldScrollToBottom)
                 _pendingScrollToBottom = true;
+            if (HasOpenConsole && CurrentActiveTerminal?.Status == TerminalProcessStatus.Running)
+                _pendingConsoleScrollToBottom = true;
             StateHasChanged();
         });
     }

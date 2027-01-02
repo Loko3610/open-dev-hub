@@ -41,7 +41,8 @@ public sealed class WorkspaceToolExecutor
         string toolName,
         JsonElement arguments,
         Func<ToolApprovalRequest, CancellationToken, Task<bool>>? approvalHandler,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onOutputDelta = null)
     {
         var root = Path.GetFullPath(workspacePath);
 
@@ -53,7 +54,7 @@ public sealed class WorkspaceToolExecutor
                 "list_files" => ListFiles(root, TryGetString(arguments, "path") ?? ""),
                 "search_files" => SearchFiles(root, GetRequiredString(arguments, "query")),
                 "write_file" => await WriteFileAsync(root, agent, GetRequiredString(arguments, "path"), GetRequiredString(arguments, "content"), approvalHandler, cancellationToken),
-                "run_shell" => await RunShellAsync(root, agent, GetRequiredString(arguments, "command"), approvalHandler, cancellationToken),
+                "run_shell" => await RunShellAsync(root, agent, GetRequiredString(arguments, "command"), approvalHandler, onOutputDelta, cancellationToken),
                 _ => new ToolExecutionResult(false, $"Unknown tool '{toolName}'.")
             };
         }
@@ -166,6 +167,7 @@ public sealed class WorkspaceToolExecutor
         AgentProfile agent,
         string command,
         Func<ToolApprovalRequest, CancellationToken, Task<bool>>? approvalHandler,
+        Action<string>? onOutputDelta,
         CancellationToken ct)
     {
         if (!await CheckMutationAllowedAsync(agent, "run_shell", command, approvalHandler, ct))
@@ -185,16 +187,47 @@ public sealed class WorkspaceToolExecutor
         psi.ArgumentList.Add(command);
 
         using var proc = new Process { StartInfo = psi };
+        var outputLock = new object();
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            lock (outputLock) stdout.AppendLine(e.Data);
+            onOutputDelta?.Invoke(e.Data + "\n");
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            lock (outputLock) stderr.AppendLine(e.Data);
+            onOutputDelta?.Invoke(e.Data + "\n");
+        };
+
         proc.Start();
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct);
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { /* best-effort */ }
+            throw;
+        }
+
+        // Flush async line readers before returning
+        proc.WaitForExit();
 
         var output = new StringBuilder();
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        if (!string.IsNullOrEmpty(stdout)) output.AppendLine(stdout.TrimEnd());
-        if (!string.IsNullOrEmpty(stderr)) output.AppendLine(stderr.TrimEnd());
+        lock (outputLock)
+        {
+            var outText = stdout.ToString().TrimEnd();
+            var errText = stderr.ToString().TrimEnd();
+            if (!string.IsNullOrEmpty(outText)) output.AppendLine(outText);
+            if (!string.IsNullOrEmpty(errText)) output.AppendLine(errText);
+        }
         return new ToolExecutionResult(proc.ExitCode == 0, $"exit={proc.ExitCode}\n{output}".Trim());
     }
 

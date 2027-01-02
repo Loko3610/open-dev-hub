@@ -657,6 +657,39 @@ public sealed class AgentModuleTests : IDisposable
         Assert.Equal("ses-oc-002", reloaded.GetExternalSessionId("opencode"));
     }
 
+    [Fact]
+    public void CliWrapperAgentDriver_ParsesTerminalToolStartDeltaAndCompletion()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var peers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        const string startLine = """{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"dotnet build"}}}}""";
+        var rStart = CliWrapperAgentDriver.ParseStreamJsonLine(startLine, "agy", seen, peers);
+        var startEvt = Assert.Single(rStart.Events);
+        Assert.Equal(AgentEventKind.ToolCallStarted, startEvt.Kind);
+        Assert.Equal("run_command", startEvt.ToolName);
+        Assert.Equal("step-2:run_command", startEvt.ToolCallId);
+
+        const string deltaLine = """{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"dotnet build"},"output_delta":"Building...\n"}}}""";
+        var rDelta = CliWrapperAgentDriver.ParseStreamJsonLine(deltaLine, "agy", seen, peers);
+        var deltaEvt = Assert.Single(rDelta.Events);
+        Assert.Equal(AgentEventKind.ToolOutputDelta, deltaEvt.Kind);
+        Assert.Equal("Building...\n", deltaEvt.Text);
+        Assert.Equal("step-2:run_command", deltaEvt.ToolCallId);
+
+        const string doneLine = """{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"dotnet build"},"output":"Command exited with code 0.\n\nCommand output:\nBuild succeeded."}}}""";
+        var rDone = CliWrapperAgentDriver.ParseStreamJsonLine(doneLine, "agy", seen, peers);
+        var doneEvt = Assert.Single(rDone.Events);
+        Assert.Equal(AgentEventKind.ToolCallCompleted, doneEvt.Kind);
+        Assert.False(doneEvt.IsError);
+        Assert.Contains("Build succeeded.", doneEvt.Text);
+        Assert.Equal("step-2:run_command", doneEvt.ToolCallId);
+
+        const string failLine = """{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"./gradlew assembleDebug"},"output":"Command exited with code 1.\n\nCommand output:\nFAILURE: Build failed"}}}""";
+        var rFail = CliWrapperAgentDriver.ParseStreamJsonLine(failLine, "agy", seen, peers);
+        Assert.Contains(rFail.Events, e => e.Kind == AgentEventKind.ToolCallCompleted && e.IsError && e.ToolCallId == "step-3:run_command");
+    }
+
     private static async Task<List<AgentEvent>> CollectAsync(IAsyncEnumerable<AgentEvent> stream)
     {
         var list = new List<AgentEvent>();

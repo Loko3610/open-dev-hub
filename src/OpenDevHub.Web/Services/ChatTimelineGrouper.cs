@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using OpenDevHub.Agents;
 
 namespace OpenDevHub.Web.Services;
@@ -18,13 +19,14 @@ public sealed record ChatTimelineEntry(
 /// into a single expandable/collapsible group while preserving plan step cards (updating an
 /// agent's existing plan card in place within the same turn) and other events.
 /// </summary>
-public static class ChatTimelineGrouper
+public static partial class ChatTimelineGrouper
 {
     public const int DefaultCollapseThreshold = 5;
 
     public static IReadOnlyList<ChatTimelineEntry> Group(
         IEnumerable<AgentEvent> events,
-        int collapseThreshold = DefaultCollapseThreshold)
+        int collapseThreshold = DefaultCollapseThreshold,
+        IReadOnlySet<string>? runningTerminalIds = null)
     {
         var result = new List<ChatTimelineEntry>();
         var pendingTools = new List<AgentEvent>();
@@ -70,6 +72,11 @@ public static class ChatTimelineGrouper
                     result.Add(new ChatTimelineEntry(index, evt, null));
                 }
             }
+            else if (IsRunningTerminalEvent(evt, runningTerminalIds))
+            {
+                FlushPending();
+                result.Add(new ChatTimelineEntry(index, evt, null));
+            }
             else if (IsCollapsibleToolEvent(evt))
             {
                 if (pendingTools.Count == 0)
@@ -88,13 +95,104 @@ public static class ChatTimelineGrouper
         return result;
     }
 
+    public static bool IsRunningTerminalEvent(AgentEvent evt, IReadOnlySet<string>? runningTerminalIds) =>
+        runningTerminalIds is { Count: > 0 } &&
+        !string.IsNullOrWhiteSpace(evt.ToolCallId) &&
+        IsTerminalEvent(evt) &&
+        runningTerminalIds.Contains(evt.ToolCallId);
+
     public static bool IsPlanStepsEvent(AgentEvent evt) =>
         (evt.Kind == AgentEventKind.ToolCallStarted || evt.Kind == AgentEventKind.ToolCallCompleted) &&
         TryParsePlanSteps(evt.ToolName, evt.ToolInput) is { Count: > 0 };
 
+    public static bool IsTerminalTool(string? toolName) =>
+        !string.IsNullOrWhiteSpace(toolName) &&
+        toolName.Trim().ToLowerInvariant() is
+            "run_command" or "run_shell" or "bash" or "shell" or "exec" or "execute_command" or "terminal";
+
+    public static bool IsTerminalEvent(AgentEvent evt) =>
+        (evt.Kind == AgentEventKind.ToolCallStarted || evt.Kind == AgentEventKind.ToolCallCompleted) &&
+        IsTerminalTool(evt.ToolName);
+
     public static bool IsCollapsibleToolEvent(AgentEvent evt) =>
         (evt.Kind == AgentEventKind.ToolCallStarted || evt.Kind == AgentEventKind.ToolCallCompleted) &&
         !IsPlanStepsEvent(evt);
+
+    public static (string Title, string CommandLine) ParseTerminalCommandInfo(string? toolName, string? toolInput)
+    {
+        var commandLine = "";
+        var summary = "";
+
+        if (!string.IsNullOrWhiteSpace(toolInput))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(toolInput);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var key in new[] { "CommandLine", "command", "cmd", "script" })
+                    {
+                        if (root.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String)
+                        {
+                            var s = val.GetString()?.Trim() ?? "";
+                            if (s.Length > 0)
+                            {
+                                commandLine = s;
+                                break;
+                            }
+                        }
+                    }
+
+                    foreach (var key in new[] { "toolSummary", "summary", "description", "title" })
+                    {
+                        if (root.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String)
+                        {
+                            var s = val.GetString()?.Trim() ?? "";
+                            if (s.Length > 0)
+                            {
+                                summary = s;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                commandLine = toolInput.Trim();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(commandLine))
+            commandLine = toolName?.Trim() ?? "terminal";
+
+        var title = !string.IsNullOrWhiteSpace(summary)
+            ? summary
+            : DeriveShortCommandTitle(commandLine);
+
+        return (title, commandLine);
+    }
+
+    private static string DeriveShortCommandTitle(string commandLine)
+    {
+        var firstLine = commandLine
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault()?.Trim() ?? commandLine.Trim();
+        if (firstLine.Length <= 34)
+            return firstLine;
+        return firstLine[..31] + "…";
+    }
+
+    public static int? TryParseExitCode(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return null;
+        var match = ExitCodeRegex().Match(output);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var code) ? code : null;
+    }
+
+    [GeneratedRegex(@"(?:Command exited with code|exit=)\s*(-?\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex ExitCodeRegex();
 
     public static IReadOnlyList<PlanStepItem>? TryParsePlanSteps(string? toolName, string? toolInput)
     {
@@ -194,6 +292,7 @@ public static class ChatTimelineGrouper
         return evt.Kind switch
         {
             AgentEventKind.ToolCallStarted => FormatLiveToolActivity(handle, evt.ToolName, evt.ToolInput),
+            AgentEventKind.ToolOutputDelta => FormatLiveToolActivity(handle, evt.ToolName, evt.ToolInput),
             AgentEventKind.ToolCallCompleted => $"@{handle} · Thinking…",
             AgentEventKind.ThinkingDelta => $"@{handle} · Thinking…",
             AgentEventKind.AgentHandoff when !string.IsNullOrWhiteSpace(evt.TargetAgentHandle) =>

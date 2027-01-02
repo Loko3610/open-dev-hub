@@ -156,6 +156,7 @@ public enum AgentEventKind
     TextDelta,
     ThinkingDelta,
     ToolCallStarted,
+    ToolOutputDelta,
     ToolCallCompleted,
     ApprovalRequired,
     AgentHandoff,
@@ -175,7 +176,8 @@ public sealed record AgentEvent(
     long? InputTokens = null,
     long? OutputTokens = null,
     decimal? EstimatedCostUsd = null,
-    string? ExternalSessionId = null);
+    string? ExternalSessionId = null,
+    string? ToolCallId = null);
 
 public sealed record ToolApprovalRequest(
     string AgentHandle,
