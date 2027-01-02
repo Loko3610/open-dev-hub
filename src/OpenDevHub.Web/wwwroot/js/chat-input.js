@@ -81,8 +81,24 @@ window.openDevHubChat = {
     },
 
     scrollToBottom(elementId) {
+        const scroll = () => {
+            const el = document.getElementById(elementId);
+            if (!el) return;
+            el.scrollTop = el.scrollHeight;
+        };
+        scroll();
+        requestAnimationFrame(() => {
+            scroll();
+            requestAnimationFrame(scroll);
+        });
         const el = document.getElementById(elementId);
-        if (!el) return;
-        el.scrollTop = el.scrollHeight;
+        if (el) {
+            for (const img of el.querySelectorAll("img")) {
+                if (!img.complete && img.dataset.odhScrollBound !== "1") {
+                    img.dataset.odhScrollBound = "1";
+                    img.addEventListener("load", scroll, { once: true });
+                }
+            }
+        }
     }
 };

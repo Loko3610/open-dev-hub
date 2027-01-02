@@ -186,7 +186,7 @@
             }
 
             <!-- Clean Conversation Thread -->
-            <div id="odh-chat-scroll" style="flex:1; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
+            <div id="odh-chat-scroll" style="flex:1; min-height:0; overflow-y:auto; padding:22px 24px; display:flex; flex-direction:column; gap:14px;">
                 <div style="width:100%; max-width:780px; margin:0 auto; display:flex; flex-direction:column; gap:14px;">
                     @foreach (var entry in ChatTimelineGrouper.Group(VisibleTimeline))
                     {
@@ -603,6 +603,7 @@
     private const string GeneralWorkspaceId = "general";
     private bool _wasActive = true;
     private bool _initialized;
+    private bool _pendingScrollToBottom;
 
     private IReadOnlyList<AgentProfile> _profiles = [];
     private IReadOnlyList<WorkspaceRecord> _workspaces = [];
@@ -666,6 +667,7 @@
         {
             _focusedAgentHandle = handle;
             _expandedToolGroups.Clear();
+            _pendingScrollToBottom = true;
         }
     }
 
@@ -673,6 +675,7 @@
     {
         _focusedAgentHandle = null;
         _expandedToolGroups.Clear();
+        _pendingScrollToBottom = true;
     }
 
     private void ToggleFocusAgent(string handle)
@@ -681,6 +684,7 @@
             ? null
             : handle;
         _expandedToolGroups.Clear();
+        _pendingScrollToBottom = true;
     }
 
     private void ToggleToolGroup(int groupKey)
@@ -766,6 +770,8 @@
             if (!_isRunning)
                 _activity.SeedProfiles(_profiles);
             await RefreshGitBranchAsync();
+            if (_timeline.Count > 0)
+                _pendingScrollToBottom = true;
         }
         _wasActive = IsActive;
     }
@@ -778,6 +784,16 @@
             {
                 _dotNetRef = DotNetObjectReference.Create(this);
                 await JS.InvokeVoidAsync("openDevHubChat.initComposer", "odh-chat-prompt", "odh-chat-send", "odh-chat-image-input", _dotNetRef);
+            }
+            catch { /* JS not ready during prerender */ }
+        }
+
+        if (IsActive && _pendingScrollToBottom && _timeline.Count > 0)
+        {
+            _pendingScrollToBottom = false;
+            try
+            {
+                await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll");
             }
             catch { /* JS not ready during prerender */ }
         }
@@ -870,6 +886,7 @@
         catch (Exception ex)
         {
             _timeline.Add(new AgentEvent(AgentEventKind.Error, "git", $"Branch switch failed: {ex.Message}", IsError: true));
+            _pendingScrollToBottom = true;
         }
     }
 
@@ -983,6 +1000,8 @@
         _timeline.Clear();
         foreach (var msg in history)
             _timeline.Add(new AgentEvent(AgentEventKind.TextDelta, msg.SenderHandle, msg.Content));
+        if (_timeline.Count > 0)
+            _pendingScrollToBottom = true;
     }
 
     private async Task SendAsync()
@@ -1021,8 +1040,8 @@
         _isRunning = true;
         StartElapsedTimer();
         _turnCts = new CancellationTokenSource();
+        _pendingScrollToBottom = true;
         StateHasChanged();
-        try { await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll"); } catch { }
         await Task.Yield();
 
         try
@@ -1045,9 +1064,11 @@
                 _isStartingTurn = false;
                 _workingStatusLabel = ChatTimelineGrouper.FormatLiveActivity(evt);
                 if (evt.Kind != AgentEventKind.Completed)
+                {
                     AppendToTimeline(evt);
+                    _pendingScrollToBottom = true;
+                }
                 StateHasChanged();
-                try { await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll"); } catch { }
             }
             await UsageCache.RefreshAsync();
             await RefreshGitBranchAsync();
@@ -1055,6 +1076,7 @@
         catch (OperationCanceledException)
         {
             _timeline.Add(new AgentEvent(AgentEventKind.Error, "system", "Stopped by user.", IsError: true));
+            _pendingScrollToBottom = true;
         }
         catch (Exception ex)
         {
@@ -1062,6 +1084,7 @@
                 $"Agent error: {ex.Message}", IsError: true);
             _activity.ApplyEvent(errEvt);
             _timeline.Add(errEvt);
+            _pendingScrollToBottom = true;
         }
         finally
         {
@@ -1071,8 +1094,8 @@
             _turnCts?.Dispose();
             _turnCts = null;
             _allSessions = await AgentStore.ListSessionsAsync();
+            _pendingScrollToBottom = true;
             StateHasChanged();
-            try { await JS.InvokeVoidAsync("openDevHubChat.scrollToBottom", "odh-chat-scroll"); } catch { }
         }
     }
 
@@ -1083,6 +1106,7 @@
         _workingStatusLabel = $"Waiting for approval (@{request.AgentHandle} · {request.ToolName})…";
         _activity.MarkWaitingApproval(request);
         _approvalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingScrollToBottom = true;
         await InvokeAsync(StateHasChanged);
 
         using var reg = ct.Register(() => _approvalTcs.TrySetCanceled(ct));
